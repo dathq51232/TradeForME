@@ -1,0 +1,92 @@
+"use client";
+// Where the screen's panels go: the app menu, the watchlist column, the chart's docked panels (scalp card, today's
+// trades) and how tall the indicator panes (RSI…) are. Saved in this browser. The menu and watchlist positions are
+// also mirrored as data attributes on <html> (data-menu, data-wlpos) so plain CSS variants place them before the
+// first paint (see PANEL_RESTORE_SCRIPT and globals.css); the rest is read by React through useScreenLayout().
+import { useSyncExternalStore } from "react";
+import { SCREEN_KEY } from "./panels";
+
+export type DockPanel = "scalpCard" | "scalpDay";
+export type ScreenLayout = {
+  /** the app menu: a column on the left or right, or a bar across the top */ menu: "left" | "right" | "top";
+  /** watchlist + reading column */ watch: "right" | "left" | "bottom";
+  /**
+   * the chart's own panels: "auto" puts them in a column beside the chart on a landscape screen and in a row under
+   * it on a portrait one; "side" / "below" force one; "float" lays them over the chart
+   */
+  dock: "auto" | "side" | "below" | "float";
+  /** which side of the chart the panel column sits */ dockSide: "left" | "right";
+  /** panels in their order, each shown or not */ panels: { id: DockPanel; show: boolean }[];
+  /** share of the chart's height for each indicator pane (RSI…), 0 = as dragged */ panePct: number;
+};
+
+export const DOCK_LABELS: Record<DockPanel, string> = { scalpCard: "Thông số lệnh scalp", scalpDay: "Lệnh scalp hôm nay" };
+export const SCREEN_DEFAULT: ScreenLayout = {
+  menu: "left", watch: "right", dock: "auto", dockSide: "right",
+  panels: [{ id: "scalpCard", show: true }, { id: "scalpDay", show: true }], panePct: 25,
+};
+export { SCREEN_KEY };
+const PANE_PCTS = [0, 15, 20, 25, 30, 35, 40, 50];
+
+/** Only known values, so an old or hand-edited entry cannot break the page. */
+export function cleanScreen(raw: unknown): ScreenLayout {
+  const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ScreenLayout>;
+  const d = SCREEN_DEFAULT;
+  const ids = new Set<DockPanel>(["scalpCard", "scalpDay"]);
+  const panels = Array.isArray(s.panels) ? s.panels.filter((p) => p && ids.has(p.id)).map((p) => ({ id: p.id, show: p.show !== false })) : [];
+  for (const p of d.panels) if (!panels.some((q) => q.id === p.id)) panels.push(p);
+  return {
+    menu: s.menu === "right" || s.menu === "top" ? s.menu : "left",
+    watch: s.watch === "left" || s.watch === "bottom" ? s.watch : "right",
+    dock: s.dock === "side" || s.dock === "below" || s.dock === "float" ? s.dock : "auto",
+    dockSide: s.dockSide === "left" ? "left" : "right",
+    panels: panels.filter((p, k) => panels.findIndex((q) => q.id === p.id) === k),
+    panePct: PANE_PCTS.includes(Number(s.panePct)) ? Number(s.panePct) : d.panePct,
+  };
+}
+export { PANE_PCTS };
+
+let cache: { raw: string | null; value: ScreenLayout } | null = null;
+function read(): ScreenLayout {
+  let raw: string | null = null;
+  try { raw = window.localStorage.getItem(SCREEN_KEY); } catch { /* storage blocked */ }
+  if (cache && cache.raw === raw) return cache.value;
+  let parsed: unknown = null;
+  try { parsed = raw ? JSON.parse(raw) : null; } catch { /* broken entry: defaults */ }
+  cache = { raw, value: cleanScreen(parsed) };
+  return cache.value;
+}
+const listeners = new Set<() => void>();
+function subscribe(f: () => void) {
+  listeners.add(f);
+  const onStorage = (e: StorageEvent) => { if (e.key === SCREEN_KEY) f(); };
+  window.addEventListener("storage", onStorage);
+  return () => { listeners.delete(f); window.removeEventListener("storage", onStorage); };
+}
+
+/** Applies the CSS-placed parts (menu, watchlist) to <html>. */
+export function applyScreenAttrs(s: ScreenLayout) {
+  const html = document.documentElement;
+  if (s.menu === "left") html.removeAttribute("data-menu"); else html.setAttribute("data-menu", s.menu);
+  if (s.watch === "right") html.removeAttribute("data-wlpos"); else html.setAttribute("data-wlpos", s.watch);
+}
+export function saveScreen(s: ScreenLayout) {
+  const v = cleanScreen(s);
+  try { window.localStorage.setItem(SCREEN_KEY, JSON.stringify(v)); } catch { /* this visit only */ }
+  cache = { raw: JSON.stringify(v), value: v };
+  applyScreenAttrs(v);
+  for (const f of listeners) f();
+}
+export function useScreenLayout(): ScreenLayout {
+  return useSyncExternalStore(subscribe, read, () => SCREEN_DEFAULT);
+}
+
+const LANDSCAPE = "(orientation: landscape) and (min-width: 1024px)";
+/** true on a landscape screen wide enough to give the chart a side column. */
+export function useLandscape(): boolean {
+  return useSyncExternalStore(
+    (f) => { const m = window.matchMedia(LANDSCAPE); m.addEventListener("change", f); return () => m.removeEventListener("change", f); },
+    () => window.matchMedia(LANDSCAPE).matches,
+    () => true,
+  );
+}

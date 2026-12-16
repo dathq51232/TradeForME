@@ -10,6 +10,12 @@
 @custom-variant ind-expanded (html:not([data-ind="collapsed"]) &);
 @custom-variant pat-collapsed (html[data-pat="collapsed"] &);
 @custom-variant pat-expanded (html:not([data-pat="collapsed"]) &);
+/* Screen layout (lib/screen-layout.ts): the app menu on the right or across the top, the watchlist on the left or
+   at the bottom. Left menu and right watchlist are the defaults and carry no attribute. */
+@custom-variant menu-right (html[data-menu="right"] &);
+@custom-variant menu-top (html[data-menu="top"] &);
+@custom-variant wlpos-left (html[data-wlpos="left"] &);
+@custom-variant wlpos-bottom (html[data-wlpos="bottom"] &);
 
 /* Dark institutional palette (docs/PHAN-TICH-NANG-CAP.md, design §3.2). The terminal is dark-only. */
 :root {

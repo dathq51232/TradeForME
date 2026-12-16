@@ -113,6 +113,8 @@ type Props = {
   htf?: { tf: string; bars: Bar[]; label: string; opacity: number } | null;
   tradeMarkers: TimedMarker[];
   tradeLines: PriceLineSpec[];
+  /** each indicator pane's share of the chart's height, in % (0 = keep what the user dragged) */
+  panePct?: number;
   /** false: signal texts are dropped (pattern names, targets, indicator marker texts such as "Vol ×2.9"); arrows, dots and lines stay */
   patternText?: boolean;
   tool: Tool;
@@ -140,7 +142,8 @@ export function PriceChart({ live: liveStore = NO_LIVE, liveKey = "", ...rest }:
 }
 
 function PriceChartView(props: Props) {
-  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf } = props;
+  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0 } = props;
+  const paneFor = useRef("");
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const main = useRef<ISeriesApi<SeriesType> | null>(null);
@@ -412,7 +415,7 @@ function PriceChartView(props: Props) {
     // Only the forming candle moved (the live stream, twice a second): update the last point of each series in
     // place. Rebuilding every series and pane on each tick is what made the chart stutter.
     const n = bars.length;
-    const deps: unknown[] = [s, index, chartType, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, digits,
+    const deps: unknown[] = [s, index, chartType, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, digits, panePct,
       JSON.stringify(tradeMarkers), JSON.stringify(auto.patterns), indicators, computed.length];
     const marks = markSignature(computed, n);
     const prev = built.current;
@@ -538,8 +541,16 @@ function PriceChartView(props: Props) {
       if (pat.target != null && pat.status !== "expired" && pat.status !== "failed") keepTip(index.snap(pat.end), `Mục tiêu ${fmtNum(pat.target, digits)}`, color);
     }
     tipsAt.current = tips;
-    // a new indicator pane starts small (a quarter of the price pane)
-    for (let i = 1; i < c.panes().length; i++) c.panes()[i].setStretchFactor(heights[i - 1] ?? 0.25);
+    // a new indicator pane starts small (a quarter of the price pane); with a share picked in the screen layout every
+    // indicator pane gets it whenever that share or the number of panes changes, and keeps what is dragged after
+    const nPanes = c.panes().length - 1;
+    const share = nPanes > 0 && panePct > 0 ? Math.min(panePct / 100, 0.8 / nPanes) : 0;
+    const want = `${panePct}:${nPanes}`;
+    if (share > 0 && paneFor.current !== want) {
+      c.panes()[0].setStretchFactor(1);
+      for (let i = 1; i <= nPanes; i++) c.panes()[i].setStretchFactor(share / (1 - nPanes * share));
+    } else for (let i = 1; i < c.panes().length; i++) c.panes()[i].setStretchFactor(heights[i - 1] ?? 0.25);
+    paneFor.current = want;
     markers.current?.setMarkers(allMarkers.sort((a, b) => (a.time as number) - (b.time as number)));
 
     if (fittedFor.current !== viewKey && bars.length) {
@@ -547,7 +558,7 @@ function PriceChartView(props: Props) {
       fittedFor.current = viewKey;
     }
     built.current = { deps, bars, marks, feeds };
-  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits]);
+  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits, panePct]);
 
   useEffect(() => { overlay.current.update({ shapes, hidden, selected }); }, [shapes, hidden, selected]);
   useEffect(() => { overlay.current.update({ events }); }, [events]);

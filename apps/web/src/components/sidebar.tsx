@@ -30,7 +30,7 @@ export function Sidebar() {
 
 export function SidebarNav({ path }: { path: string }) {
   return (
-    <nav className="flex gap-1 overflow-x-auto p-2 md:flex-col md:overflow-visible">
+    <nav className="flex gap-1 overflow-x-auto p-2 md:flex-col md:overflow-visible menu-top:md:flex-row menu-top:md:overflow-x-auto">
       {NAV.map((n) => {
         const active = path === n.href || path.startsWith(n.href + "/");
         const base = "flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm";
@@ -39,7 +39,7 @@ export function SidebarNav({ path }: { path: string }) {
             <span key={n.href} className={`${base} cursor-not-allowed text-muted/60`} title={`${n.label} · chưa có`}>
               <n.icon aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} />
               <span className="hidden lg:inline nav-collapsed:lg:hidden">{n.label}</span>
-              <span className="ml-auto hidden rounded bg-panel-2 px-1 text-[0.65rem] lg:inline nav-collapsed:lg:hidden">{n.soon}</span>
+              <span className="ml-auto hidden rounded bg-panel-2 px-1 text-[0.65rem] lg:inline nav-collapsed:lg:hidden menu-top:lg:hidden!">{n.soon}</span>
             </span>
           );
         }
