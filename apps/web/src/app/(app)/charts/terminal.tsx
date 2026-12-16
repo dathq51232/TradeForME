@@ -7,7 +7,8 @@ import {
 import { INDICATORS, BY_ID, defaults } from "@qt/core/indicators";
 import { createClient } from "@/lib/supabase/client";
 import { PanelToggle } from "@/components/panel-toggle";
-import { DOCK_LABELS, PANE_PCTS, SCREEN_DEFAULT, saveScreen, useLandscape, useScreenLayout, type ScreenLayout } from "@/lib/screen-layout";
+import { DOCK_LABELS, PANE_PCTS, SCREEN_DEFAULT, SIZE_DEFAULT, SIZE_LIMITS, clampSize, saveScreen, useLandscape, useScreenLayout, type ScreenLayout } from "@/lib/screen-layout";
+import { DragHandle } from "@/components/drag-handle";
 import { PatternAlertsButton } from "./pattern-alerts";
 import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief } from "./market-brief";
@@ -268,10 +269,10 @@ function ScreenLayoutMenu({ onClose }: { onClose: () => void }) {
   const s = useScreenLayout();
   const landscape = useLandscape();
   const set = (p: Partial<ScreenLayout>) => saveScreen({ ...s, ...p });
-  const seg = <K extends "menu" | "watch" | "dock" | "dockSide">(k: K, opts: [ScreenLayout[K], string][]) => (
+  const seg = <K extends "menu" | "watch" | "dock" | "dockSide" | "rsiPlace" | "rsiSync">(k: K, opts: [ScreenLayout[K], string][]) => (
     <span className="flex flex-wrap rounded border border-border">
       {opts.map(([v, label]) => (
-        <button key={v} onClick={() => set({ [k]: v } as Partial<ScreenLayout>)}
+        <button key={String(v)} onClick={() => set({ [k]: v } as Partial<ScreenLayout>)}
           className={`px-1.5 py-0.5 ${s[k] === v ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>{label}</button>
       ))}
     </span>
@@ -307,14 +308,22 @@ function ScreenLayoutMenu({ onClose }: { onClose: () => void }) {
           </div>
         ))}
       </div>
-      <label className={row} title="Chiều cao mỗi vùng chỉ báo riêng (RSI, MACD…) theo % chiều cao biểu đồ. 'Theo kéo tay' giữ nguyên chiều cao bạn kéo đường ngăn cách">
+      <div className={row} title="RSI và các chỉ báo có vùng riêng (MACD…): trong cột panel, thành cột riêng cạnh chart (màn hình dọc: hàng riêng dưới chart), hoặc dưới chart như cũ. Đường RSI vẽ trên giá (trendline, phân kỳ) luôn ở chart chính">
+        <span className="text-muted">RSI / chỉ báo riêng</span>{seg("rsiPlace", [["dock", "Trong cột panel"], ["own", "Cột riêng"], ["under", "Dưới chart"]])}</div>
+      {s.rsiPlace !== "under" && (
+        <div className={row} title="Theo chart chính: kéo / zoom chart chính thì RSI theo, cùng độ rộng nến. Độc lập: RSI tự kéo / zoom">
+          <span className="text-muted">Cuộn / zoom RSI</span>{seg("rsiSync", [[true, "Theo chart chính"], [false, "Độc lập"]])}</div>
+      )}
+      <label className={row} title="Chiều cao mỗi vùng chỉ báo riêng (RSI, MACD…) khi nằm dưới chart, theo % chiều cao biểu đồ. 'Theo kéo tay' giữ nguyên chiều cao bạn kéo đường ngăn cách">
         <span className="text-muted">Chiều cao RSI / chỉ báo</span>
         <select value={s.panePct} onChange={(e) => set({ panePct: Number(e.target.value) })}>
           {PANE_PCTS.map((n) => <option key={n} value={n}>{n ? `${n}% biểu đồ` : "Theo kéo tay"}</option>)}
         </select>
       </label>
-      <div className="flex justify-between">
+      <p className="text-muted">Kéo đường ranh giới giữa chart, RSI, cột panel và watchlist để đổi kích thước; nháy đúp lên đường đó để về mặc định.</p>
+      <div className="flex justify-between gap-2">
         <button onClick={() => saveScreen(SCREEN_DEFAULT)} className="text-muted hover:text-foreground">↺ Mặc định</button>
+        <button onClick={() => set({ sizes: SIZE_DEFAULT })} className="text-muted hover:text-foreground" title="Chỉ đưa độ rộng / chiều cao các panel về mặc định">↺ Kích thước</button>
         <button onClick={onClose} className="rounded bg-accent px-2 py-1 text-white">Xong</button>
       </div>
     </div>
@@ -677,6 +686,10 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const chartApi = useRef<ChartHandle>(null);
   // the main chart's visible range, followed by the docked RSI / indicator chart
   const [chartRange] = useState(rangeStore);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const rsiColRef = useRef<HTMLDivElement>(null);
+  const rsiBoxRef = useRef<HTMLDivElement>(null);
+  const wlRef = useRef<HTMLElement>(null);
   const shell = useRef<HTMLElement>(null);
   const history = useRef<Record<string, { hlines: number[]; shapes: Shape[] }[]>>({});
   const info = SYMBOLS[symbol];
@@ -1185,39 +1198,80 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   // it on a portrait one, or over the chart, as the screen layout says; in the order picked there
   const dockMode: "side" | "below" | "float" = screen.dock === "auto" ? (landscape ? "side" : "below") : screen.dock;
   const shownIndicators = indHidden ? NO_INDICATORS : indicators;
-  // RSI and the other indicators with a pane of their own move into the panel column (not over the chart), so the
-  // chart keeps its height; what they draw on price (divergence lines) stays on the main chart
-  const rsiDocked = dockMode !== "float" && screen.panels.some((p) => p.id === "rsi" && p.show)
-    && shownIndicators.some((x) => BY_ID[x.id] && !BY_ID[x.id].overlay);
+  // RSI and the other indicators with a pane of their own leave the chart (into the panel column, or a column of their
+  // own), so the chart keeps its height; what they draw on price (divergence lines) stays on the main chart
+  const hasPaneInd = shownIndicators.some((x) => BY_ID[x.id] && !BY_ID[x.id].overlay);
+  const rsiMode: "dock" | "own" | "under" = !hasPaneInd || screen.rsiPlace === "under" ? "under"
+    : screen.rsiPlace === "own" ? "own"
+    : dockMode !== "float" && screen.panels.some((p) => p.id === "rsi" && p.show) ? "dock" : "under";
+  const sz = screen.sizes;
+  const setSize = (k: keyof typeof sz, v: number) => saveScreen({ ...screen, sizes: { ...sz, [k]: clampSize(k, v) } });
+  const resetSize = (k: keyof typeof sz) => saveScreen({ ...screen, sizes: { ...sz, [k]: SIZE_DEFAULT[k] } });
+  const rsiChart = (
+    <PriceChart bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators}
+      chartType={view.type} scaleMode="normal" magnet={false} style={{ ...view.style, volume: false }}
+      hlines={NO_HLINES} shapes={NO_SHAPES} hidden={false} selected={null} events={NO_EVENTS} auto={NO_AUTO} tradeMarkers={NO_MARKERS} tradeLines={NO_LINES} patternText={!textHidden}
+      tool={null} onAddLine={noop} onAddShape={noop} onSelect={noop} onChangeShape={noop} viewKey={`${key}:rsi:${screen.rsiSync}`}
+      live={live} liveKey={streamKey} paneMode="panes" followRange={screen.rsiSync ? chartRange : undefined} />
+  );
+  // a height dragged on the RSI box (bottom border); 0 = it fills what the column leaves
+  const rsiBox = (k: string, cls: string, autoH: number | null) => (
+    <div key={k} ref={rsiBoxRef} style={sz.rsiH ? { height: sz.rsiH } : autoH ? { height: autoH } : undefined}
+      className={`relative shrink-0 rounded-md border border-border ${sz.rsiH || autoH ? "" : "min-h-[220px] flex-1"} ${cls}`}>
+      <div className="absolute inset-0 overflow-hidden rounded-md">{rsiChart}</div>
+      <DragHandle axis="y" edge="end" min={SIZE_LIMITS.rsiH[0]} max={SIZE_LIMITS.rsiH[1]}
+        measure={() => rsiBoxRef.current?.getBoundingClientRect().height ?? 240}
+        apply={(px) => { const el = rsiBoxRef.current; if (el) { el.style.height = `${px}px`; el.style.flex = "none"; } }}
+        commit={(px) => setSize("rsiH", px)} reset={() => { const el = rsiBoxRef.current; if (el) { el.style.height = ""; el.style.flex = ""; } resetSize("rsiH"); }} />
+    </div>
+  );
   const scalpOn = auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0;
   const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
-    if (p.id === "rsi") {
-      if (!rsiDocked) return [];
-      return [(
-        <div key={p.id} className={`relative overflow-hidden rounded-md border border-border ${dockMode === "side" ? "min-h-[220px] flex-1" : "h-60 sm:col-span-2"}`}>
-          <PriceChart bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators}
-            chartType={view.type} scaleMode="normal" magnet={false} style={{ ...view.style, volume: false }}
-            hlines={NO_HLINES} shapes={NO_SHAPES} hidden={false} selected={null} events={NO_EVENTS} auto={NO_AUTO} tradeMarkers={NO_MARKERS} tradeLines={NO_LINES} patternText={!textHidden}
-            tool={null} onAddLine={noop} onAddShape={noop} onSelect={noop} onChangeShape={noop} viewKey={`${key}:dock`}
-            live={live} liveKey={streamKey} paneMode="panes" followRange={chartRange} followBars={dockMode === "side" ? 90 : 160} />
-        </div>
-      )];
-    }
+    if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, dockMode === "side" ? "" : "sm:col-span-2", dockMode === "side" ? null : 240)] : [];
     if (!scalpOn) return [];
     return [p.id === "scalpCard"
       ? <ScalpCard key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />
       : <ScalpDay key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />];
   });
+  // the border a side column is dragged by faces the chart
+  const sideEdge = screen.dockSide === "left" ? "end" : "start";
   const dockPanels = !dockItems.length ? null
     : dockMode === "float" ? <>{dockItems}</>
     : dockMode === "side"
-      ? <div className={`flex w-80 shrink-0 flex-col gap-2 overflow-y-auto border-border bg-background p-2 lg:max-h-[calc(100vh-9rem)] ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>{dockItems}</div>
+      ? (
+        <div ref={dockRef} style={{ width: sz.dock }} className={`relative shrink-0 border-border bg-background ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
+          {/* the column scrolls within the chart's height, never stretching the row */}
+          <div className="absolute inset-0 flex flex-col gap-2 overflow-y-auto p-2">{dockItems}</div>
+          <DragHandle axis="x" edge={sideEdge} min={SIZE_LIMITS.dock[0]} max={SIZE_LIMITS.dock[1]}
+            measure={() => dockRef.current?.getBoundingClientRect().width ?? sz.dock}
+            apply={(px) => { if (dockRef.current) dockRef.current.style.width = `${px}px`; }}
+            commit={(px) => setSize("dock", px)} reset={() => resetSize("dock")} />
+        </div>
+      )
       : <div className="grid gap-2 border-t border-border p-2 sm:grid-cols-2">{dockItems}</div>;
+  // RSI standing on its own: a full-height column beside the chart (landscape) or a full-width row under it
+  const rsiOwnSide = rsiMode === "own" && dockMode === "side";
+  const rsiOwn = rsiMode !== "own" ? null : rsiOwnSide ? (
+    <div ref={rsiColRef} style={{ width: sz.rsiCol }} className={`relative shrink-0 border-border bg-background p-1 ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
+      <div className="absolute inset-1 overflow-hidden rounded-md border border-border">{rsiChart}</div>
+      <DragHandle axis="x" edge={sideEdge} min={SIZE_LIMITS.rsiCol[0]} max={SIZE_LIMITS.rsiCol[1]}
+        measure={() => rsiColRef.current?.getBoundingClientRect().width ?? sz.rsiCol}
+        apply={(px) => { if (rsiColRef.current) rsiColRef.current.style.width = `${px}px`; }}
+        commit={(px) => setSize("rsiCol", px)} reset={() => resetSize("rsiCol")} />
+    </div>
+  ) : <div className="border-t border-border p-2">{rsiBox("rsiOwn", "", 260)}</div>;
 
   return (
     <div className="-m-4 flex min-h-[calc(100vh-7rem)] flex-col lg:-m-6 lg:flex-row wlpos-bottom:lg:flex-col">
       {/* Watchlist: on the right on wide screens (on top on phones); collapses to a thin strip */}
-      <aside className="order-first border-b border-border bg-panel lg:order-last lg:max-h-[calc(100vh-4rem)] lg:w-64 lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-l wl-collapsed:lg:w-10 wlpos-left:lg:order-first wlpos-left:lg:border-l-0 wlpos-left:lg:border-r wlpos-bottom:lg:w-full! wlpos-bottom:lg:max-h-[40vh] wlpos-bottom:lg:border-l-0 wlpos-bottom:lg:border-t">
+      <aside ref={wlRef} style={{ "--wl-w": `${sz.wl}px` } as React.CSSProperties} className="relative order-first border-b border-border bg-panel lg:order-last lg:w-[var(--wl-w)] lg:shrink-0 lg:border-b-0 lg:border-l wl-collapsed:lg:w-10 wlpos-left:lg:order-first wlpos-left:lg:border-l-0 wlpos-left:lg:border-r wlpos-bottom:lg:w-full! wlpos-bottom:lg:max-h-[40vh] wlpos-bottom:lg:border-l-0 wlpos-bottom:lg:border-t">
+        <DragHandle axis="x" edge="start" inside className="hidden lg:block wlpos-left:lg:hidden wlpos-bottom:lg:hidden wl-collapsed:lg:hidden"
+          min={SIZE_LIMITS.wl[0]} max={SIZE_LIMITS.wl[1]} measure={() => wlRef.current?.getBoundingClientRect().width ?? sz.wl}
+          apply={(px) => wlRef.current?.style.setProperty("--wl-w", `${px}px`)} commit={(px) => setSize("wl", px)} reset={() => resetSize("wl")} />
+        <DragHandle axis="x" edge="end" inside className="hidden wlpos-left:lg:block wl-collapsed:lg:hidden!"
+          min={SIZE_LIMITS.wl[0]} max={SIZE_LIMITS.wl[1]} measure={() => wlRef.current?.getBoundingClientRect().width ?? sz.wl}
+          apply={(px) => wlRef.current?.style.setProperty("--wl-w", `${px}px`)} commit={(px) => setSize("wl", px)} reset={() => resetSize("wl")} />
+        <div className="lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto wlpos-bottom:lg:max-h-[40vh]">
         <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted wl-collapsed:lg:justify-center wl-collapsed:lg:px-0">
           <PanelToggle panel="wl" title="Thu gọn / mở rộng watchlist"
             className="rounded px-2 py-1 text-sm leading-none hover:bg-panel-2 hover:text-foreground">
@@ -1261,6 +1315,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         </ul>
         <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tfLabel={tfInfo.label} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
           onPick={(m) => { setSymbol(m); setTool(null); setSelected(null); }} />
+        </div>
       </aside>
 
       {/* Chart area */}
@@ -1722,8 +1777,9 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
 
         <div className={`flex lg:min-h-0 lg:flex-1 ${dockMode === "side" ? "flex-row" : "flex-col lg:flex-row"}`}>
         {dockMode === "side" && screen.dockSide === "left" && dockPanels}
+        {rsiOwnSide && screen.dockSide === "left" && rsiOwn}
         <div className="relative h-[65vh] min-h-[420px] min-w-0 flex-1 lg:h-auto">
-          <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} paneMode={rsiDocked ? "price" : "all"} publishRange={chartRange}
+          <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} paneMode={rsiMode === "under" ? "all" : "price"} publishRange={chartRange}
             chartType={view.type} scaleMode={view.scale} magnet={view.magnet} style={view.style}
             hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={allLines} patternText={!textHidden} panePct={screen.panePct}
             tool={tool} onAddLine={addLine} onAddShape={addShape} onSelect={setSelected} onChangeShape={changeShape} viewKey={key}
@@ -1738,8 +1794,10 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           <SideChart split={split} onChange={setSplit} onClose={() => setSplit(null)} onSwap={swapSplit}
             view={view} indicators={indHidden ? NO_INDICATORS : indicators} usdFactors={usdFactors} drawings={drawings[split.symbol]} />
         )}
+        {rsiOwnSide && screen.dockSide === "right" && rsiOwn}
         {dockMode === "side" && screen.dockSide === "right" && dockPanels}
         </div>
+        {!rsiOwnSide && rsiOwn}
         {dockMode === "below" && dockPanels}
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-3 py-1.5 text-xs text-muted">
