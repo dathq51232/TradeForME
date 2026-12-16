@@ -1149,7 +1149,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     ? { title: `${freshReject.name} lúc ${new Date(freshReject.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`, bias: freshReject.bias, items: freshReject.checks, count: freshReject.confluence }
     : found.checklist && { title: `Hiện tại · tìm ${found.checklist.bias < 0 ? "đảo chiều giảm (bán)" : "đảo chiều tăng (mua)"}`, ...found.checklist };
   const trendSrc = trendBars && trendBars.length >= 210 && trendTf ? tfLabel(trendTf) : tfLabel(tf);
-  const briefChecklist = auto.rejects && checklist ? { ...checklist, trendSrc } : null;
+  const briefChecklist = auto.rejects && checklist ? { ...checklist, trendSrc, symbol } : null;
   // báo khi vùng từ chối mới nhất được xác nhận trên 3 nến gần nhất (mỗi vùng báo một lần)
   const rejectSeen = useRef(new Set<string>());
   const liveReject = found.rejects[0];

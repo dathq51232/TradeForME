@@ -120,6 +120,11 @@ declare module "@qt/core/patterns" {
   export function mainTrend(bars: Bar[], htfBars?: Bar[]): { state: ("up" | "down" | "side" | null)[]; source: "htf" | "chart" };
   export function confluenceChecklist(bars: Bar[], opts?: { htfBars?: Bar[]; main?: (string | null)[] }):
     { bias: -1 | 1; items: ConfluenceItem[]; count: number } | null;
+  export type ConfluenceEpisode = {
+    bias: -1 | 1; start: number; end: number; startTime: number; endTime: number; i: number; time: number; count: number;
+    items: ConfluenceItem[]; price: number; atr: number; mfe: number | null; mae: number | null;
+  };
+  export function confluenceHistory(bars: Bar[], opts?: { htfBars?: Bar[]; main?: (string | null)[]; minCount?: number; ahead?: number; from?: number }): ConfluenceEpisode[];
   export function maRejections(bars: Bar[], opts?: {
     period?: number; lookback?: number; tolAtr?: number; rallyAtr?: number; bodyAtr?: number; minScore?: number; max?: number; levels?: number[]; htfBars?: Bar[]; main?: (string | null)[]; trendOnly?: boolean;
   }): MaRejection[];
