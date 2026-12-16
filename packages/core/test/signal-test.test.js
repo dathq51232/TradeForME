@@ -82,3 +82,44 @@ test("summary: rate leaves open ones out; edge is rate minus the coin's rate", (
   assert.ok(Math.abs(s.x.edge - (2 / 3 - 0.6)) < 1e-9);
   assert.equal(s.x.bars, 5);
 });
+
+/** 60 bars falling 0.5 a bar under the EMA20, a rally into it, a wick through it, then a long drop. */
+function upthrustBars() {
+  const bars = [];
+  const bar = (o, h, l, c) => bars.push({ time: bars.length * 3600, open: o, high: h, low: l, close: c, volume: 1 });
+  let c = 130;
+  for (let i = 0; i < 60; i++) { const o = c; c -= 0.5; bar(o, o + 0.2, c - 0.2, c); }
+  for (const d of [1.5, 1.5, 1.5]) { const o = c; c += d; bar(o, c + 0.2, o - 0.2, c); }
+  { const o = c; bars.push({ time: bars.length * 3600, open: o, high: o + 4, low: o - 0.2, close: o - 0.3, volume: 3 }); c = o - 0.3; }
+  for (let k = 0; k < 30; k++) { const o = c; c -= 1.2; bar(o, o + 0.2, c - 0.2, c); }
+  return bars;
+}
+
+test("upthrust: taken walk-forward on its confirming bar, with its checklist and R", () => {
+  const bars = upthrustBars();
+  const r = signalTest(bars, { detectors: ["upthrust"], warmup: 40, upthrust: { period: 20 } });
+  const s = r.signals.filter((x) => x.kind === "upthrust");
+  assert.equal(s.length, 1);
+  const [u] = s;
+  assert.equal(u.dir, -1);
+  assert.equal(u.outcome, "hit");
+  assert.ok(Math.abs(u.r - 2) < 1e-9, String(u.r));        // the target is 2R
+  assert.deepEqual(Object.keys(u.checks), ["trend", "hiddenDiv", "ema200", "volume"]);
+  assert.equal(u.checks.volume, true);
+  assert.ok(u.i > 63, "seen only once confirmed, after the peak");
+  assert.equal(r.summary.upthrust.avgR, 2);
+  // the same reading whatever comes after it: the bars after the confirmation do not change it
+  const cut = signalTest(bars.slice(0, u.i + 1), { detectors: ["upthrust"], warmup: 40, upthrust: { period: 20 } }).signals[0];
+  assert.equal(cut.key, u.key);
+  assert.equal(cut.hit, u.hit);
+});
+
+test("summarize: average and total R, open ones left out", () => {
+  const s = summarize([
+    { kind: "wedge", outcome: "hit", r: 2, i: 0, at: 5, base: 0.3 },
+    { kind: "wedge", outcome: "miss", r: -1, i: 0, at: 3, base: 0.3 },
+    { kind: "wedge", outcome: "open", r: null, i: 0, at: null, base: 0.3 },
+  ]);
+  assert.equal(s.wedge.totalR, 1);
+  assert.equal(s.wedge.avgR, 0.5);
+});

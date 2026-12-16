@@ -15,10 +15,13 @@
 // 15 000 bars of gold, oil, silver, BTC and ETH those early calls did no better than a coin; see summarize's edge.)
 // Micro wedges (stage "broken"): hit = TP1, fail = stop. Chart patterns (breakout with a target): hit = target,
 // fail = back beyond the breakout bar's opposite extreme.
+// Upthrust / Spring at the EMA (maRejections, stage "confirmed"): hit = its 2R target, fail = its stop. Each carries
+// its confluence checklist (trend, hiddenDiv, ema200, volume) so results can be filtered by any combination later.
 // Also: how often the Elliott count repaints (a wave point already confirmed moves or disappears later).
+// Every signal also has `r`: what it pays in units of its risk (|hit - close| / |fail - close| on a hit, -1 on a miss).
 // Pure functions over bars { time, open, high, low, close }.
 import { elliottWaves } from "./elliott.js";
-import { chartPatterns, microWedges } from "./patterns.js";
+import { chartPatterns, mainTrend, maRejections, microWedges } from "./patterns.js";
 
 /** Which of the two levels the bars from `from` on reach first. dir 1: hit above, fail below; -1: the reverse. */
 export function resolve(bars, from, { dir, hit, fail }, horizon = 200) {
@@ -76,21 +79,27 @@ export const SIGNAL_KINDS = {
   resume: "Elliott: sau A-B-C xu hướng chạy tiếp",
   wedge: "Nêm nhỏ đã phá: chạm TP1 trước SL",
   pattern: "Mô hình giá đã phá: chạm mục tiêu",
+  upthrust: "Upthrust tại EMA (bán): chạm 2R trước SL",
+  spring: "Spring tại EMA (mua): chạm 2R trước SL",
 };
+export const CONFLUENCE_IDS = ["trend", "hiddenDiv", "ema200", "volume"];
 
 /**
  * Walk forward over `bars` and test the readings.
  * @param {object} o
- * @param {("elliott"|"wedges"|"patterns")[]} [o.detectors]
+ * @param {("elliott"|"wedges"|"patterns"|"upthrust")[]} [o.detectors]
  * @param {number} [o.warmup] bars before the first reading
  * @param {number} [o.every] read every n bars (1 = every bar; larger is faster, a prediction is then seen later)
  * @param {number} [o.horizon] bars a prediction has to come true
  * @param {object} [o.elliott] options for elliottWaves (depth, minAtr, upOnly)
+ * @param {number} [o.window] the detectors see at most this many bars back (like the chart, which loads about 1500);
+ *   keeps a long test linear in its length. 0 = everything since the first bar
+ * @param {{ period?: number, htfBars?: object[] }} [o.upthrust] EMA period (200) and the main-trend timeframe's bars
  * @param {(done: number) => void} [o.onProgress]
  * @returns {{ signals: object[], summary: Record<string, {n:number, hit:number, miss:number, open:number, rate:number|null, bars:number|null}>,
  *   repaints: number, repaintPer100: number|null, steps: number }}
  */
-export function signalTest(bars, { detectors = ["elliott", "wedges", "patterns"], warmup = 150, every = 1, horizon = 200, elliott = {}, predict = {}, onProgress } = {}) {
+export function signalTest(bars, { detectors = ["elliott", "wedges", "patterns"], warmup = 150, every = 1, horizon = 200, elliott = {}, predict = {}, window = 1500, upthrust = {}, onProgress } = {}) {
   const seen = new Set();
   const signals = [];
   let prevFirm = null, repaints = 0, steps = 0, countedSteps = 0;
@@ -101,10 +110,14 @@ export function signalTest(bars, { detectors = ["elliott", "wedges", "patterns"]
     // what a coin would score: a random walk from the close reaches the nearer level first, in proportion
     const c = bars[t].close, dh = Math.abs(p.hit - c), df = Math.abs(p.fail - c);
     const base = dh + df > 0 ? df / (dh + df) : 0.5;
-    signals.push({ ...p, degree: p.degree, time: bars[t].time, i: t, close: c, base, outcome: r.outcome, at: r.at, resolvedTime: r.at != null ? bars[r.at].time : null });
+    const rr = r.outcome === "hit" ? (df > 0 ? dh / df : 0) : r.outcome === "miss" ? -1 : null;
+    signals.push({ ...p, degree: p.degree, time: bars[t].time, i: t, close: c, base, r: rr, outcome: r.outcome, at: r.at, resolvedTime: r.at != null ? bars[r.at].time : null });
   };
+  // the main trend is causal (closed higher-timeframe bars only): read once for the whole test
+  const main = detectors.includes("upthrust") ? mainTrend(bars, upthrust.htfBars).state : null;
   for (let t = Math.max(warmup, 30); t < bars.length; t += every) {
-    const view = bars.slice(0, t + 1);
+    const from = window > 0 ? Math.max(0, t + 1 - window) : 0;
+    const view = bars.slice(from, t + 1);
     steps++;
     if (detectors.includes("elliott")) {
       const c = elliottWaves(view, elliott);
@@ -132,6 +145,17 @@ export function signalTest(bars, { detectors = ["elliott", "wedges", "patterns"]
         add(t, { kind: "pattern", key: `pat:${p.kind}:${p.start}`, dir, hit: p.target, fail: dir > 0 ? view[bi].low : view[bi].high, label: p.name });
       }
     }
+    if (detectors.includes("upthrust")) {
+      // only readings that confirm on the bars read this step (the walk sees each bar once)
+      const since = bars[Math.max(0, t - every + 1)].time;
+      const got = maRejections(view, { period: upthrust.period ?? 200, lookback: every + 10, max: 6, main: main.slice(from, t + 1) });
+      for (const r of got) {
+        if (r.stage !== "confirmed" || r.zone.end < since || r.entry == null) continue;
+        const checks = Object.fromEntries(r.checks.map((c) => [c.id, c.ok]));
+        add(t, { kind: r.bias < 0 ? "upthrust" : "spring", key: `ut:${r.kind}:${r.time}`, dir: r.bias, hit: r.target, fail: r.stop,
+          label: r.name, score: r.score, checks, confluence: r.confluence });
+      }
+    }
     onProgress?.(t);
   }
   return { signals, summary: summarize(signals), repaints, repaintPer100: countedSteps ? (100 * repaints) / countedSteps : null, steps };
@@ -139,15 +163,17 @@ export function signalTest(bars, { detectors = ["elliott", "wedges", "patterns"]
 
 /**
  * By kind: hit rate = hits / (hits + misses) (open and expired ones left out); `base` the rate a coin would get on
- * the same levels (see signalTest), so `edge` = rate - base is what the reading adds; `bars` the average wait for a hit.
+ * the same levels (see signalTest), so `edge` = rate - base is what the reading adds; `bars` the average wait for a hit;
+ * `avgR` / `totalR` what the signals paid in units of their risk (open ones left out).
  */
 export function summarize(signals) {
   const out = {};
   for (const s of signals) {
-    const r = (out[s.kind] ??= { n: 0, hit: 0, miss: 0, open: 0, rate: null, base: null, edge: null, bars: null, _bars: 0, _base: 0 });
+    const r = (out[s.kind] ??= { n: 0, hit: 0, miss: 0, open: 0, rate: null, base: null, edge: null, bars: null, avgR: null, totalR: 0, _bars: 0, _base: 0 });
     r.n++;
     if (s.outcome === "hit") { r.hit++; r._bars += s.at - s.i; } else if (s.outcome === "miss") r.miss++; else { r.open++; continue; }
     r._base += s.base ?? 0.5;
+    r.totalR += s.r ?? (s.outcome === "miss" ? -1 : 0);
   }
   for (const r of Object.values(out)) {
     const done = r.hit + r.miss;
@@ -155,6 +181,7 @@ export function summarize(signals) {
     r.base = done ? r._base / done : null;
     r.edge = done ? r.rate - r.base : null;
     r.bars = r.hit ? r._bars / r.hit : null;
+    r.avgR = done ? r.totalR / done : null;
     delete r._bars; delete r._base;
   }
   return out;

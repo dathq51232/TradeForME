@@ -2,15 +2,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createChart, AreaSeries, type UTCTimestamp } from "lightweight-charts";
 import { SYMBOLS, TIMEFRAMES, tfSeconds } from "@qt/shared/market";
-import { SIGNAL_KINDS, type Signal, type SignalKind, type SignalTestResult } from "@qt/core/signal-test";
+import { CONFLUENCE_IDS, SIGNAL_KINDS, summarize, type ConfluenceId, type KindSummary, type Signal, type SignalKind, type SignalTestResult } from "@qt/core/signal-test";
+import { CONFLUENCE_LABELS } from "@qt/core/patterns";
 import { EXAMPLE_STRATEGIES, backtest, tradesCsv, type Strategy, type Stats, type Trade } from "@qt/core/backtest";
 import { Kpi, Panel } from "@/components/ui";
-import { fetchBars, type BarsResponse } from "../charts/feed";
+import { autoHtf, fetchHistory, type BarsResponse } from "../charts/feed";
 import { PriceChart, type Bar, type PriceLineSpec, type TimedMarker } from "../charts/price-chart";
 import { DEFAULT_STYLE, NO_AUTO, type ChartEvent, type Shape } from "../charts/chart-overlay";
 
 const COLORS = { up: "#00c087", down: "#f45b69", muted: "#8292a8", accent: "#4f8cff" };
-const SIZES = [500, 1000, 1500];
+// long tests page back through history (feed.ts fetchHistory); the detectors still see 1500 bars at a time, like the chart
+const SIZES = [500, 1500, 3000, 5000, 10000, 20000];
 const NO_EVENTS: ChartEvent[] = [];
 const NO_SHAPES: Shape[] = [];
 const NO_HLINES: { price: number; alert: boolean }[] = [];
@@ -35,15 +37,18 @@ export function BacktestView({ initialSymbol }: { initialSymbol: string }) {
   const [symbol, setSymbol] = useState(initialSymbol);
   const [tf, setTf] = useState("1h");
   const [size, setSize] = useState(1500);
+  const [progress, setProgress] = useState<{ key: string; n: number } | null>(null);
   const [tab, setTab] = useState<"signals" | "strategy">("signals");
   const [data, setData] = useState<{ key: string; res: BarsResponse } | null>(null);
   const key = `${symbol}:${tf}:${size}`;
   useEffect(() => {
     let alive = true;
-    fetchBars(symbol, tf, size).then((res) => { if (alive) setData({ key: `${symbol}:${tf}:${size}`, res }); });
+    const k = `${symbol}:${tf}:${size}`;
+    fetchHistory(symbol, tf, size, (n) => { if (alive) setProgress({ key: k, n }); }).then((res) => { if (alive) setData({ key: `${symbol}:${tf}:${size}`, res }); });
     return () => { alive = false; };
   }, [symbol, tf, size]);
   const ready = data?.key === key ? data.res : null;
+  const loaded = progress?.key === key ? progress.n : 0;
   const bars = ready?.bars ?? [];
   const info = SYMBOLS[symbol];
   const span = bars.length > 1 ? `${new Date(bars[0].time * 1000).toLocaleDateString("vi-VN")} → ${new Date(bars[bars.length - 1].time * 1000).toLocaleDateString("vi-VN")}` : "";
@@ -61,11 +66,13 @@ export function BacktestView({ initialSymbol }: { initialSymbol: string }) {
         </div>
         <label className="flex items-center gap-1 text-xs text-muted">Số nến
           <select value={size} onChange={(e) => setSize(Number(e.target.value))} className="text-xs">
-            {SIZES.map((n) => <option key={n} value={n}>{n}</option>)}
+            {SIZES.map((n) => <option key={n} value={n}>{n.toLocaleString("vi-VN")}</option>)}
           </select>
         </label>
         <span className="text-xs text-muted">
-          {!ready ? "Đang tải nến…" : ready.error ? <span className="text-down">{ready.error}</span> : `${bars.length} nến · ${span} · ${ready.source}`}
+          {!ready ? `Đang tải nến… ${loaded ? `${loaded.toLocaleString("vi-VN")}/${size.toLocaleString("vi-VN")}` : ""}`
+            : ready.error ? <span className="text-down">{ready.error}</span>
+            : <>{bars.length.toLocaleString("vi-VN")} nến · {span} · {ready.source}{bars.length < size ? <span className="text-warn" title="Nguồn dữ liệu không có lịch sử xa hơn"> · nguồn chỉ có tới đây</span> : null}</>}
         </span>
         <div className="ml-auto flex rounded-md border border-border" role="tablist">
           {([["signals", "Độ chính xác nhận diện"], ["strategy", "Chiến lược chỉ báo"]] as const).map(([id, label]) => (
@@ -75,7 +82,7 @@ export function BacktestView({ initialSymbol }: { initialSymbol: string }) {
         </div>
       </div>
       {tab === "signals"
-        ? <SignalsPanel bars={bars} ready={!!ready && !ready.error && bars.length > 0} digits={info.digits} tf={tf} dataKey={key} />
+        ? <SignalsPanel bars={bars} ready={!!ready && !ready.error && bars.length > 0} digits={info.digits} symbol={symbol} tf={tf} dataKey={key} />
         : <StrategyPanel bars={bars} ready={!!ready && !ready.error && bars.length > 0} digits={info.digits} tf={tf} dataKey={key} />}
       {/* the chart library's licence asks for its notice and a link on the page when the logo is off the chart */}
       <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" className="justify-self-end text-xs text-muted/70 hover:text-foreground">
@@ -87,14 +94,29 @@ export function BacktestView({ initialSymbol }: { initialSymbol: string }) {
 
 // ---------------------------------------------------------------- automatic readings
 
-const KIND_ORDER: SignalKind[] = ["wave4", "top", "waveC", "resume", "wedge", "pattern"];
+const KIND_ORDER: SignalKind[] = ["upthrust", "spring", "wave4", "top", "waveC", "resume", "wedge", "pattern"];
+const SETUP_KINDS = new Set<SignalKind>(["upthrust", "spring"]);
+const R = (v: number | null | undefined) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}R`);
+
+/** Upthrust / Spring filter: conditions that must hold, at least how many of the four, and which side. */
+type SetupFilter = { need: Record<ConfluenceId, boolean>; min: number; side: "both" | "upthrust" | "spring" };
+const NO_FILTER: SetupFilter = { need: { trend: false, hiddenDiv: false, ema200: false, volume: false }, min: 0, side: "both" };
+const passes = (s: Signal, f: SetupFilter) =>
+  !SETUP_KINDS.has(s.kind) || (
+    (f.side === "both" || f.side === s.kind)
+    && CONFLUENCE_IDS.every((c) => !f.need[c] || s.checks?.[c])
+    && (s.confluence ?? 0) >= f.min);
+/** One summary over every Upthrust / Spring signal given, both sides together. */
+const setupSummary = (list: Signal[]): KindSummary | null => summarize(list.map((x) => ({ ...x, kind: "upthrust" as const }))).upthrust ?? null;
 const OUTCOME: Record<Signal["outcome"], { label: string; color: string }> = {
   hit: { label: "Đúng", color: COLORS.up }, miss: { label: "Sai", color: COLORS.down },
   open: { label: "Chưa ngã ngũ", color: COLORS.muted }, expired: { label: "Hết hạn", color: COLORS.muted },
 };
 
-function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready: boolean; digits: number; tf: string; dataKey: string }) {
-  const [detectors, setDetectors] = useState({ elliott: true, wedges: true, patterns: true });
+function SignalsPanel({ bars, ready, digits, symbol, tf, dataKey }: { bars: Bar[]; ready: boolean; digits: number; symbol: string; tf: string; dataKey: string }) {
+  const [detectors, setDetectors] = useState({ upthrust: true, elliott: false, wedges: false, patterns: false });
+  const [emaPeriod, setEmaPeriod] = useState(200);
+  const [filter, setFilter] = useState<SetupFilter>(NO_FILTER);
   const [horizon, setHorizon] = useState(200);
   const [every, setEvery] = useState(2);
   const [depth, setDepth] = useState(5);
@@ -105,12 +127,20 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
   const worker = useRef<Worker | null>(null);
   useEffect(() => () => worker.current?.terminate(), []);
 
-  const start = () => {
+  const trendTf = autoHtf(tf);
+  const start = async () => {
     worker.current?.terminate();
-    const w = new Worker(new URL("./signal-worker.ts", import.meta.url), { type: "module" });
-    worker.current = w;
     setRun({ key: dataKey, progress: 0, result: null });
     setPick(null);
+    // main trend for Upthrust / Spring: the next timeframe at least 4× larger, over the same span plus EMA200's warm-up
+    let htfBars: Bar[] | undefined;
+    if (detectors.upthrust && trendTf && bars.length > 1) {
+      const need = Math.min(20000, Math.ceil(((bars[bars.length - 1].time - bars[0].time) / tfSeconds(trendTf))) + 300);
+      const h = await fetchHistory(symbol, trendTf, need);
+      htfBars = h.error ? undefined : h.bars;
+    }
+    const w = new Worker(new URL("./signal-worker.ts", import.meta.url), { type: "module" });
+    worker.current = w;
     w.onmessage = (e: MessageEvent<{ progress?: number; result?: SignalTestResult; error?: string }>) => {
       if (e.data.progress != null) setRun((r) => r && { ...r, progress: e.data.progress! });
       if (e.data.result) { setRun((r) => r && { ...r, progress: 1, result: e.data.result! }); w.terminate(); }
@@ -120,19 +150,23 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
       bars,
       opts: {
         detectors: (Object.keys(detectors) as (keyof typeof detectors)[]).filter((k) => detectors[k]),
-        horizon, every, elliott: { depth, upOnly },
+        horizon, every, elliott: { depth, upOnly }, upthrust: { period: emaPeriod, htfBars },
         predict: early ? { topAfter24: false, cAfterB: false } : {},
       },
     });
   };
   const result = run?.key === dataKey ? run.result : null;
   const busy = run?.key === dataKey && !run.result && !run.error;
-  const signals = useMemo(() => [...(result?.signals ?? [])].reverse(), [result]);
+  const allSignals = useMemo(() => result?.signals ?? [], [result]);
+  const kept = useMemo(() => allSignals.filter((x) => passes(x, filter)), [allSignals, filter]);
+  const signals = useMemo(() => [...kept].reverse(), [kept]);
+  const summary = useMemo(() => summarize(kept), [kept]);
+  const setups = useMemo(() => allSignals.filter((x) => SETUP_KINDS.has(x.kind)), [allSignals]);
   const picked = signals.find((s) => s.key === pick) ?? null;
-  const markers = useMemo<TimedMarker[]>(() => (result?.signals ?? []).map((s) => ({
+  const markers = useMemo<TimedMarker[]>(() => kept.map((s) => ({
     time: s.time, position: s.dir > 0 ? "belowBar" : "aboveBar", shape: s.dir > 0 ? "arrowUp" : "arrowDown",
     color: OUTCOME[s.outcome].color, text: s.key === pick ? `${s.label} · ${OUTCOME[s.outcome].label}` : "",
-  })), [result, pick]);
+  })), [kept, pick]);
   const lines = useMemo<PriceLineSpec[]>(() => picked ? [
     { price: picked.hit, color: COLORS.up, title: "Mức đúng" }, { price: picked.fail, color: COLORS.down, title: "Mức sai", dashed: true },
   ] : [], [picked]);
@@ -141,11 +175,16 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
     <div className="grid gap-4">
       <Panel title="Thiết lập">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-          {([["elliott", "Sóng Elliott"], ["wedges", "Nêm nhỏ"], ["patterns", "Mô hình giá"]] as const).map(([k, label]) => (
+          {([["upthrust", "Upthrust / Spring tại EMA"], ["elliott", "Sóng Elliott"], ["wedges", "Nêm nhỏ"], ["patterns", "Mô hình giá"]] as const).map(([k, label]) => (
             <label key={k} className="flex cursor-pointer items-center gap-1.5">
               <input type="checkbox" checked={detectors[k]} onChange={(e) => setDetectors((d) => ({ ...d, [k]: e.target.checked }))} /> {label}
             </label>
           ))}
+          {detectors.upthrust && (
+            <label className="flex items-center gap-1 text-muted" title={`EMA mà giá hồi về chạm. Xu hướng chính đọc trên khung ${trendTf ? TIMEFRAMES.find((t) => t.tf === trendTf)?.label : tf}`}>EMA
+              <select value={emaPeriod} onChange={(e) => setEmaPeriod(Number(e.target.value))}>{[50, 100, 200].map((n) => <option key={n} value={n}>{n}</option>)}</select>
+            </label>
+          )}
           <label className="flex items-center gap-1 text-muted" title="Số nến tối đa để một dự báo thành sự thật; quá hạn thì không tính vào tỷ lệ">Thời hạn
             <select value={horizon} onChange={(e) => setHorizon(Number(e.target.value))}>{[100, 200, 400].map((n) => <option key={n} value={n}>{n} nến</option>)}</select>
           </label>
@@ -168,6 +207,7 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
           Chạy lùi từng nến: ở mỗi nến, bộ nhận diện chỉ thấy các nến tới thời điểm đó, như khi bạn nhìn biểu đồ lúc ấy. Mỗi dự báo có một mức <b className="text-up">đúng</b> và
           một mức <b className="text-down">sai</b> cố định ngay khi nó xuất hiện; các nến sau đó chạm mức nào trước thì tính mức đó (một nến chạm cả hai tính là sai).
           <b> Ngẫu nhiên</b> là tỷ lệ một đồng xu đạt được trên đúng các mức ấy (mức gần giá hơn thì dễ chạm trước hơn); <b>lợi thế</b> = tỷ lệ đúng − ngẫu nhiên mới là thứ bộ nhận diện thật sự thêm vào.
+          <b> R</b>: lãi/lỗ tính theo rủi ro của lệnh (Upthrust/Spring: đúng = +2R, sai = −1R). Với lịch sử dài, bộ nhận diện vẫn chỉ nhìn 1500 nến gần nhất ở mỗi bước, như trên biểu đồ.
         </p>
       </Panel>
 
@@ -184,11 +224,12 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
               <table className="w-full text-sm">
                 <thead className="text-left text-xs text-muted">
                   <tr><th className="py-1 pr-3">Dự báo</th><th className="px-2 text-right">Số lần</th><th className="px-2 text-right">Đúng</th><th className="px-2 text-right">Sai</th>
-                    <th className="px-2 text-right">Chưa xong</th><th className="px-2 text-right">Tỷ lệ đúng</th><th className="px-2 text-right">Ngẫu nhiên</th><th className="px-2 text-right">Lợi thế</th><th className="pl-2 text-right">Chờ TB</th></tr>
+                    <th className="px-2 text-right">Chưa xong</th><th className="px-2 text-right">Tỷ lệ đúng</th><th className="px-2 text-right">Ngẫu nhiên</th><th className="px-2 text-right">Lợi thế</th>
+                    <th className="px-2 text-right" title="Lãi/lỗ trung bình mỗi lệnh theo rủi ro">TB R</th><th className="px-2 text-right">Tổng R</th><th className="pl-2 text-right">Chờ TB</th></tr>
                 </thead>
                 <tbody>
-                  {KIND_ORDER.filter((k) => result.summary[k]).map((k) => {
-                    const r = result.summary[k]!;
+                  {KIND_ORDER.filter((k) => summary[k]).map((k) => {
+                    const r = summary[k]!;
                     const edge = r.edge;
                     const few = r.hit + r.miss < 20;
                     return (
@@ -204,16 +245,19 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
                           title={few ? "Dưới 20 lần đã ngã ngũ: quá ít để kết luận" : undefined}>
                           {edge == null ? "—" : `${edge >= 0 ? "+" : ""}${(edge * 100).toFixed(1)} điểm`}{few ? " *" : ""}
                         </td>
+                        <td className={`px-2 text-right font-mono ${(r.avgR ?? 0) > 0 ? "text-up" : (r.avgR ?? 0) < 0 ? "text-down" : ""}`}>{R(r.avgR)}</td>
+                        <td className="px-2 text-right font-mono">{R(r.totalR)}</td>
                         <td className="pl-2 text-right font-mono text-muted">{r.bars == null ? "—" : `${r.bars.toFixed(0)} nến`}</td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-              {!Object.keys(result.summary).length && <p className="py-3 text-sm text-muted">Không có dự báo nào trong khoảng này.</p>}
+              {!Object.keys(summary).length && <p className="py-3 text-sm text-muted">Không có dự báo nào trong khoảng này{kept.length < allSignals.length ? " với bộ lọc hợp lưu đang chọn" : ""}.</p>}
               <p className="mt-2 text-xs text-muted">* dưới 20 lần đã ngã ngũ: quá ít để kết luận. Lợi thế trong khoảng ±5 điểm coi như ngang ngẫu nhiên.</p>
             </div>
           </Panel>
+          {setups.length > 0 && <ConfluencePanel setups={setups} filter={filter} onChange={setFilter} />}
           <Panel title="Trên biểu đồ" action={<span className="text-xs text-muted">Mũi tên xanh: đúng · đỏ: sai · xám: chưa ngã ngũ. Bấm một dòng bên dưới để xem mức đúng/sai.</span>}>
             <ResultChart bars={bars} digits={digits} tf={tf} markers={markers} lines={lines} viewKey={dataKey} />
           </Panel>
@@ -229,7 +273,9 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
                     <tr key={s.key} onClick={() => setPick(s.key === pick ? null : s.key)}
                       className={`cursor-pointer border-t border-border hover:bg-panel-2 ${s.key === pick ? "bg-accent/10" : ""}`}>
                       <td className="py-1 pr-2 font-mono">{when(s.time)}</td>
-                      <td className="pr-2">{s.label}{s.degree != null ? <span className="text-muted"> · cấp {["nhỏ", "vừa", "lớn"][s.degree]}</span> : null}</td>
+                      <td className="pr-2">{s.label}{s.degree != null ? <span className="text-muted"> · cấp {["nhỏ", "vừa", "lớn"][s.degree]}</span> : null}
+                        {s.checks ? <span className="ml-1 font-mono text-muted" title={CONFLUENCE_IDS.map((c) => `${s.checks![c] ? "✓" : "✗"} ${CONFLUENCE_LABELS[c]}`).join("\n")}>
+                          {CONFLUENCE_IDS.map((c) => (s.checks![c] ? "✓" : "✗")).join("")} {s.confluence}/4</span> : null}</td>
                       <td className={`pr-2 ${s.dir > 0 ? "text-up" : "text-down"}`}>{s.dir > 0 ? "▲ Lên" : "▼ Xuống"}</td>
                       <td className="pr-2 text-right font-mono">{fmt(s.close, digits)}</td>
                       <td className="pr-2 text-right font-mono text-up">{fmt(s.hit, digits)}</td>
@@ -245,6 +291,73 @@ function SignalsPanel({ bars, ready, digits, tf, dataKey }: { bars: Bar[]; ready
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * Upthrust / Spring by confluence: every condition on its own, the filter picked here, and by how many of the four
+ * were met. Rows come from one run: the filter only re-counts, so trying combinations is instant.
+ */
+function ConfluencePanel({ setups, filter, onChange }: { setups: Signal[]; filter: SetupFilter; onChange: (f: SetupFilter) => void }) {
+  const side = (x: Signal) => filter.side === "both" || filter.side === x.kind;
+  const pool = setups.filter(side);
+  const rows: { label: string; hint?: string; list: Signal[]; strong?: boolean }[] = [
+    { label: "Tất cả tín hiệu (không lọc)", list: pool },
+    ...CONFLUENCE_IDS.map((c) => ({ label: `Riêng: ${CONFLUENCE_LABELS[c]}`, list: pool.filter((x) => x.checks?.[c]) })),
+    { label: "Bộ lọc đang chọn", list: pool.filter((x) => passes(x, filter)), strong: true },
+    ...[4, 3, 2, 1, 0].map((k) => ({ label: `Đạt đúng ${k}/4 điều kiện`, list: pool.filter((x) => x.confluence === k) })),
+  ];
+  const toggle = (c: ConfluenceId) => onChange({ ...filter, need: { ...filter.need, [c]: !filter.need[c] } });
+  return (
+    <Panel title="Hợp lưu Upthrust / Spring" action={<span className="text-xs text-muted">Chọn điều kiện để lọc: bảng, biểu đồ và danh sách cập nhật ngay, không cần chạy lại</span>}>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+        <span className="text-muted">Bắt buộc có:</span>
+        {CONFLUENCE_IDS.map((c) => (
+          <label key={c} className="flex cursor-pointer items-center gap-1.5">
+            <input type="checkbox" checked={filter.need[c]} onChange={() => toggle(c)} /> {CONFLUENCE_LABELS[c]}
+          </label>
+        ))}
+        <label className="flex items-center gap-1 text-muted">Tối thiểu
+          <select value={filter.min} onChange={(e) => onChange({ ...filter, min: Number(e.target.value) })}>
+            {[0, 1, 2, 3, 4].map((n) => <option key={n} value={n}>{n}/4</option>)}
+          </select>
+        </label>
+        <label className="flex items-center gap-1 text-muted">Chiều
+          <select value={filter.side} onChange={(e) => onChange({ ...filter, side: e.target.value as SetupFilter["side"] })}>
+            <option value="both">Cả hai</option><option value="upthrust">Chỉ Upthrust (bán)</option><option value="spring">Chỉ Spring (mua)</option>
+          </select>
+        </label>
+        <button onClick={() => onChange(NO_FILTER)} className="ml-auto rounded border border-border px-2 py-1 hover:bg-panel-2">↺ Bỏ lọc</button>
+      </div>
+      <div className="mt-3 overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="text-left text-xs text-muted">
+            <tr><th className="py-1 pr-3">Tổ hợp</th><th className="px-2 text-right">Đã ngã ngũ</th><th className="px-2 text-right">Đúng</th><th className="px-2 text-right">Sai</th>
+              <th className="px-2 text-right">Tỷ lệ đúng</th><th className="px-2 text-right">Lợi thế</th><th className="px-2 text-right">TB R</th><th className="pl-2 text-right">Tổng R</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              const r = setupSummary(row.list);
+              const done = r ? r.hit + r.miss : 0;
+              return (
+                <tr key={row.label} className={`border-t border-border ${row.strong ? "bg-accent/10 font-medium" : ""}`}>
+                  <td className="py-1.5 pr-3">{row.label}</td>
+                  <td className="px-2 text-right font-mono">{done}{done > 0 && done < 20 ? " *" : ""}</td>
+                  <td className="px-2 text-right font-mono text-up">{r?.hit ?? 0}</td>
+                  <td className="px-2 text-right font-mono text-down">{r?.miss ?? 0}</td>
+                  <td className="px-2 text-right font-mono">{pct(r?.rate)}</td>
+                  <td className={`px-2 text-right font-mono ${r?.edge == null ? "" : r.edge > 0.05 ? "text-up" : r.edge < -0.05 ? "text-down" : "text-muted"}`}>
+                    {r?.edge == null ? "—" : `${r.edge >= 0 ? "+" : ""}${(r.edge * 100).toFixed(1)} điểm`}</td>
+                  <td className={`px-2 text-right font-mono ${(r?.avgR ?? 0) > 0 ? "text-up" : (r?.avgR ?? 0) < 0 ? "text-down" : ""}`}>{R(r?.avgR)}</td>
+                  <td className="pl-2 text-right font-mono">{R(r?.totalR ?? null)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <p className="mt-2 text-xs text-muted">* dưới 20 lần đã ngã ngũ: quá ít để kết luận. TB R &gt; 0 là có lãi kỳ vọng trước phí (đúng +2R, sai −1R: cần tỷ lệ đúng trên 33%).</p>
+      </div>
+    </Panel>
   );
 }
 

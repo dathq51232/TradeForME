@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   SYMBOLS, TIMEFRAMES, binanceInterval, tfSeconds, parseBinance, usesFutures, scaleBars, fetchSpotUsdFactor,
-  BINANCE_SPOT_STREAM, BINANCE_FUTURES_HOST, BINANCE_FUTURES_STREAM,
+  BINANCE_SPOT_HOST, BINANCE_SPOT_STREAM, BINANCE_FUTURES_HOST, BINANCE_FUTURES_STREAM,
 } from "@qt/shared/market";
 import { bucketStart } from "@qt/core/series";
 import { createLiveBar, withLive } from "./live-bar";
@@ -52,6 +52,41 @@ function streamUrl(source: string | undefined, tf: string) {
  * a growing delay (1 s up to 30 s), also when no message came for `staleMs` (a socket that is open but silent).
  * Returns the close function.
  */
+/**
+ * Up to `total` bars, paging back from now (oldest first), for the backtest. Binance sources page straight from the
+ * browser (CORS open, and the server may be refused with 451): spot 1000 bars a request, perpetual 1500, the
+ * perpetual scaled to spot USD with the first page's factor. Other sources page through `/api/bars?end=`. Stops early
+ * when nothing older comes back. `onProgress(got)` after each page; source and notes are the first page's.
+ */
+export async function fetchHistory(symbol: string, tf: string, total: number, onProgress?: (got: number) => void): Promise<BarsResponse> {
+  const first = await fetchBars(symbol, tf, Math.min(1500, total));
+  if (first.error || first.bars.length < 2) return first;
+  let bars = first.bars;
+  onProgress?.(bars.length);
+  const m = /^Binance (Futures )?([A-Z0-9]+)$/.exec(first.source);
+  const older = async (n: number): Promise<Bar[]> => {
+    const end = bars[0].time;
+    if (m) {
+      const fut = !!m[1];
+      const host = fut ? `${BINANCE_FUTURES_HOST}/fapi/v1/klines` : `${BINANCE_SPOT_HOST}/api/v3/klines`;
+      const r = await fetch(`${host}?symbol=${m[2]}&interval=${binanceInterval(tf)}&limit=${Math.min(n, fut ? 1500 : 1000)}&endTime=${end * 1000 - 1}`);
+      if (!r.ok) return [];
+      const got = parseBinance(await r.json());
+      return fut && first.factor ? scaleBars(got, first.factor) : got;
+    }
+    const r = await fetch(`/api/bars?symbol=${encodeURIComponent(symbol)}&tf=${tf}&limit=${Math.min(n, 1500)}&end=${end}`);
+    const j = (await r.json().catch(() => ({}))) as Partial<BarsResponse>;
+    return r.ok ? j.bars ?? [] : [];
+  };
+  while (bars.length < total) {
+    const page = (await older(total - bars.length).catch(() => [] as Bar[])).filter((b) => b.time < bars[0].time);
+    if (!page.length) break;
+    bars = page.concat(bars);
+    onProgress?.(bars.length);
+  }
+  return { ...first, bars };
+}
+
 export function liveSocket(url: string, onMessage: (data: unknown) => void, staleMs = 60_000) {
   let ws: WebSocket | null = null;
   let closed = false;
