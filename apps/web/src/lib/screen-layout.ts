@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { SCREEN_KEY } from "./panels";
 
-export type DockPanel = "scalpCard" | "scalpDay";
+export type DockPanel = "rsi" | "scalpCard" | "scalpDay";
 export type ScreenLayout = {
   /** the app menu: a column on the left or right, or a bar across the top */ menu: "left" | "right" | "top";
   /** watchlist + reading column */ watch: "right" | "left" | "bottom";
@@ -20,10 +20,10 @@ export type ScreenLayout = {
   /** share of the chart's height for each indicator pane (RSI…), 0 = as dragged */ panePct: number;
 };
 
-export const DOCK_LABELS: Record<DockPanel, string> = { scalpCard: "Thông số lệnh scalp", scalpDay: "Lệnh scalp hôm nay" };
+export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (đồng bộ với chart)", scalpCard: "Thông số lệnh scalp", scalpDay: "Lệnh scalp hôm nay" };
 export const SCREEN_DEFAULT: ScreenLayout = {
   menu: "left", watch: "right", dock: "auto", dockSide: "right",
-  panels: [{ id: "scalpCard", show: true }, { id: "scalpDay", show: true }], panePct: 25,
+  panels: [{ id: "rsi", show: true }, { id: "scalpCard", show: true }, { id: "scalpDay", show: true }], panePct: 25,
 };
 export { SCREEN_KEY };
 const PANE_PCTS = [0, 15, 20, 25, 30, 35, 40, 50];
@@ -32,9 +32,10 @@ const PANE_PCTS = [0, 15, 20, 25, 30, 35, 40, 50];
 export function cleanScreen(raw: unknown): ScreenLayout {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ScreenLayout>;
   const d = SCREEN_DEFAULT;
-  const ids = new Set<DockPanel>(["scalpCard", "scalpDay"]);
+  const ids = new Set<DockPanel>(["rsi", "scalpCard", "scalpDay"]);
   const panels = Array.isArray(s.panels) ? s.panels.filter((p) => p && ids.has(p.id)).map((p) => ({ id: p.id, show: p.show !== false })) : [];
-  for (const p of d.panels) if (!panels.some((q) => q.id === p.id)) panels.push(p);
+  // a panel added since the entry was saved goes where the default order puts it
+  d.panels.forEach((p, k) => { if (!panels.some((q) => q.id === p.id)) panels.splice(Math.min(k, panels.length), 0, p); });
   return {
     menu: s.menu === "right" || s.menu === "top" ? s.menu : "left",
     watch: s.watch === "left" || s.watch === "bottom" ? s.watch : "right",

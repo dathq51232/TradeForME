@@ -21,6 +21,13 @@ export type ScaleMode = "normal" | "log" | "percent";
 export type TimedMarker = { time: number; position: "aboveBar" | "belowBar" | "inBar"; shape: "arrowUp" | "arrowDown" | "circle" | "square"; color: string; text?: string; signal?: boolean };
 /** Signal texts taken off the chart, shown again when the mouse is over that bar */
 type Tip = { text: string; color: string };
+/** A shared visible range (logical bar indexes): the main chart publishes it, the docked indicator chart follows. */
+export type RangeStore = { get: () => { from: number; to: number } | null; set: (r: { from: number; to: number }) => void; subscribe: (f: () => void) => () => void };
+export function rangeStore(): RangeStore {
+  let cur: { from: number; to: number } | null = null;
+  const fs = new Set<() => void>();
+  return { get: () => cur, set: (r) => { cur = r; fs.forEach((f) => f()); }, subscribe: (f) => { fs.add(f); return () => { fs.delete(f); }; } };
+}
 export type PriceLineSpec = { price: number; color: string; title: string; dashed?: boolean };
 export type HLine = { price: number; alert: boolean };
 /** What the toolbar can ask the chart to do. */
@@ -115,6 +122,17 @@ type Props = {
   tradeLines: PriceLineSpec[];
   /** each indicator pane's share of the chart's height, in % (0 = keep what the user dragged) */
   panePct?: number;
+  /**
+   * "all": price and indicator panes. "price": the price pane only (indicators kept to what they draw on price, such
+   * as divergence lines); their own panes are shown elsewhere. "panes": only the indicators' own panes, the price hidden
+   * (the docked RSI chart); it follows `followRange` and cannot be scrolled on its own
+   */
+  paneMode?: "all" | "price" | "panes";
+  /** the main chart writes its visible range here */
+  publishRange?: RangeStore;
+  /** a "panes" chart shows the last `followBars` bars of this range */
+  followRange?: RangeStore;
+  followBars?: number;
   /** false: signal texts are dropped (pattern names, targets, indicator marker texts such as "Vol ×2.9"); arrows, dots and lines stay */
   patternText?: boolean;
   tool: Tool;
@@ -142,7 +160,8 @@ export function PriceChart({ live: liveStore = NO_LIVE, liveKey = "", ...rest }:
 }
 
 function PriceChartView(props: Props) {
-  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0 } = props;
+  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0, paneMode = "all", publishRange, followRange, followBars = 120 } = props;
+  const panesOnly = paneMode === "panes";
   const paneFor = useRef("");
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -355,6 +374,34 @@ function PriceChartView(props: Props) {
     };
   }, [chartType]);
 
+  // "panes": the price series, its scale and the volume stay out of sight, and the view is driven by followRange
+  useEffect(() => {
+    const c = chart.current;
+    if (!c) return;
+    main.current?.applyOptions({ visible: !panesOnly });
+    c.priceScale("right", 0).applyOptions({ visible: !panesOnly });
+    c.applyOptions({ handleScroll: !panesOnly, handleScale: !panesOnly });
+  }, [panesOnly, chartType]);
+  useEffect(() => {
+    const c = chart.current;
+    if (!c || !publishRange) return;
+    const ts = c.timeScale();
+    const f = (r: { from: number; to: number } | null) => { if (r) publishRange.set({ from: r.from, to: r.to }); };
+    ts.subscribeVisibleLogicalRangeChange(f);
+    f(ts.getVisibleLogicalRange());
+    return () => ts.unsubscribeVisibleLogicalRangeChange(f);
+  }, [publishRange]);
+  useEffect(() => {
+    const c = chart.current;
+    if (!c || !followRange) return;
+    const apply = () => {
+      const r = followRange.get();
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) c.timeScale().setVisibleLogicalRange({ from: Math.max(r.from, r.to - followBars), to: r.to });
+    };
+    apply();
+    return followRange.subscribe(apply);
+  }, [followRange, followBars]);
+
   // colours: background, grid and candles (borders and wicks stay visible even for black-on-dark candles)
   useEffect(() => {
     const c = chart.current, s = main.current;
@@ -415,7 +462,7 @@ function PriceChartView(props: Props) {
     // Only the forming candle moved (the live stream, twice a second): update the last point of each series in
     // place. Rebuilding every series and pane on each tick is what made the chart stutter.
     const n = bars.length;
-    const deps: unknown[] = [s, index, chartType, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, digits, panePct,
+    const deps: unknown[] = [s, index, chartType, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, digits, panePct, paneMode,
       JSON.stringify(tradeMarkers), JSON.stringify(auto.patterns), indicators, computed.length];
     const marks = markSignature(computed, n);
     const prev = built.current;
@@ -472,13 +519,16 @@ function PriceChartView(props: Props) {
     };
     let pane = 0;
     for (const [ci, { ind, def, out }] of computed.entries()) {
-      const own = def.overlay ? 0 : ++pane;
+      if (panesOnly && def.overlay) continue;
+      // -1: this indicator's own pane is not drawn here (paneMode "price")
+      const own = def.overlay ? 0 : paneMode === "price" ? -1 : ++pane;
       let first: ISeriesApi<"Line"> | null = null;
       for (const o of def.outputs ?? []) {
         const values = out[o.key];
         if (!Array.isArray(values)) continue;
         // an output may draw on the price pane from an indicator in its own pane (divergence lines on price)
         const target = o.pane === "price" ? 0 : own;
+        if (target < 0 || (panesOnly && target === 0)) continue;
         const user = ind.styles?.[o.key];
         // a colour picked by the user replaces the per-bar colours (rising/falling histogram bars)
         const colors = !user?.color && Array.isArray(out.colors) ? (out.colors as string[]) : null;
@@ -526,9 +576,9 @@ function PriceChartView(props: Props) {
       if (def.overlay) allMarkers.push(...asMarkers(out.markers));
       // an indicator in its own pane marks that pane, and may mark the price too (priceMarkers)
       else if (first && Array.isArray(out.markers) && out.markers.length) createSeriesMarkers(first, asMarkers(out.markers));
-      allMarkers.push(...asMarkers(out.priceMarkers));
+      if (!panesOnly) allMarkers.push(...asMarkers(out.priceMarkers));
     }
-    for (const { signal, ...m } of tradeMarkers) {
+    for (const { signal, ...m } of panesOnly ? [] : tradeMarkers) {
       const t = index.snap(m.time);
       if (t == null) continue;
       if (signal) keepTip(t, m.text, m.color);
@@ -545,23 +595,31 @@ function PriceChartView(props: Props) {
     // indicator pane gets it whenever that share or the number of panes changes, and keeps what is dragged after
     const nPanes = c.panes().length - 1;
     const share = nPanes > 0 && panePct > 0 ? Math.min(panePct / 100, 0.8 / nPanes) : 0;
-    const want = `${panePct}:${nPanes}`;
-    if (share > 0 && paneFor.current !== want) {
+    const want = `${panePct}:${nPanes}:${paneMode}`;
+    if (panesOnly) {
+      // the hidden price pane shrinks to almost nothing on every rebuild (removing the other panes resets it); the
+      // indicator panes share the height, as dragged once they exist
+      c.panes()[0].setStretchFactor(0.001);
+      for (let i = 1; i <= nPanes; i++) c.panes()[i].setStretchFactor(paneFor.current !== want ? 1 : heights[i - 1] ?? 1);
+    } else if (share > 0 && paneFor.current !== want) {
       c.panes()[0].setStretchFactor(1);
       for (let i = 1; i <= nPanes; i++) c.panes()[i].setStretchFactor(share / (1 - nPanes * share));
     } else for (let i = 1; i < c.panes().length; i++) c.panes()[i].setStretchFactor(heights[i - 1] ?? 0.25);
     paneFor.current = want;
     markers.current?.setMarkers(allMarkers.sort((a, b) => (a.time as number) - (b.time as number)));
 
-    if (fittedFor.current !== viewKey && bars.length) {
+    const follow = followRange?.get();
+    if (follow) c.timeScale().setVisibleLogicalRange({ from: Math.max(follow.from, follow.to - followBars), to: follow.to });
+    else if (fittedFor.current !== viewKey && bars.length) {
       c.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 12 });
       fittedFor.current = viewKey;
     }
     built.current = { deps, bars, marks, feeds };
-  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits, panePct]);
+  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits, panePct, paneMode, panesOnly, followRange, followBars]);
 
   useEffect(() => { overlay.current.update({ shapes, hidden, selected }); }, [shapes, hidden, selected]);
   useEffect(() => { overlay.current.update({ events }); }, [events]);
+
   useEffect(() => { overlay.current.update({ auto, patternText }); }, [auto, patternText]);
   // the big candles: rebuilt from the chart's bars, so the newest moves with each live tick (only the tail is redone)
   useEffect(() => {
@@ -594,7 +652,8 @@ function PriceChartView(props: Props) {
   const prevClose = i > 0 ? display[i - 1].close : null;
   const change = bar && prevClose ? bar.close - prevClose : null;
   const tone = change == null || change >= 0 ? "text-up" : "text-down";
-  const legendInds = computed.map(({ ind, def, out }) => {
+  // the docked indicator chart names only its own panes' indicators, without the candle's prices
+  const legendInds = computed.filter(({ def }) => !panesOnly || !def.overlay).map(({ ind, def, out }) => {
     const vals = (def.outputs ?? []).flatMap((o) => {
       const v = (out[o.key] as unknown[] | undefined)?.[i];
       return isNum(v) ? [{ color: ind.styles?.[o.key]?.color ?? o.color, v }] : [];
@@ -613,7 +672,7 @@ function PriceChartView(props: Props) {
       )}
       {bar && (
         <div className={`pointer-events-none absolute left-2 top-1 z-10 max-w-[calc(100%-5rem)] font-mono text-[11px] leading-4 ${style.bg === "light" ? "text-slate-800" : ""}`}>
-          <div className="flex flex-wrap gap-x-2">
+          {!panesOnly && <div className="flex flex-wrap gap-x-2">
             {chartType === "line" || chartType === "area" ? (
               <span>C <span className={tone}>{fmtNum(bar.close, digits)}</span></span>
             ) : (
@@ -630,7 +689,7 @@ function PriceChartView(props: Props) {
             {bar.volume > 0 && <span className="text-muted">Vol {fmtVol(bar.volume)}</span>}
             {chartType === "heikin" && <span className="text-muted">(Heikin Ashi)</span>}
             {hover == null && display.length > 0 && <BarCountdown open={display[display.length - 1].time} step={barSeconds} />}
-          </div>
+          </div>}
           {legendInds.filter((x) => x.vals.length).map((x) => (
             <div key={x.uid} className="flex flex-wrap gap-x-1.5 text-muted">
               <span>{x.name}</span>
