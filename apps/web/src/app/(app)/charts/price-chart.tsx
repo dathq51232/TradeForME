@@ -22,11 +22,18 @@ export type TimedMarker = { time: number; position: "aboveBar" | "belowBar" | "i
 /** Signal texts taken off the chart, shown again when the mouse is over that bar */
 type Tip = { text: string; color: string };
 /** A shared visible range (logical bar indexes): the main chart publishes it, the docked indicator chart follows. */
-export type RangeStore = { get: () => { from: number; to: number } | null; set: (r: { from: number; to: number }) => void; subscribe: (f: () => void) => () => void };
+/** `width`: the publishing chart's plot width in px, so a follower can keep the same candle spacing. */
+type SharedRange = { from: number; to: number; width: number };
+export type RangeStore = { get: () => SharedRange | null; set: (r: SharedRange) => void; subscribe: (f: () => void) => () => void };
 export function rangeStore(): RangeStore {
-  let cur: { from: number; to: number } | null = null;
+  let cur: SharedRange | null = null;
   const fs = new Set<() => void>();
   return { get: () => cur, set: (r) => { cur = r; fs.forEach((f) => f()); }, subscribe: (f) => { fs.add(f); return () => { fs.delete(f); }; } };
+}
+/** The part of a shared range a chart `width` px wide shows at the same candle spacing, keeping its right edge. */
+function followed(r: SharedRange, width: number) {
+  const span = r.width > 0 && width > 0 ? ((r.to - r.from) * width) / r.width : r.to - r.from;
+  return { from: r.to - Math.max(10, span), to: r.to };
 }
 export type PriceLineSpec = { price: number; color: string; title: string; dashed?: boolean };
 export type HLine = { price: number; alert: boolean };
@@ -125,14 +132,13 @@ type Props = {
   /**
    * "all": price and indicator panes. "price": the price pane only (indicators kept to what they draw on price, such
    * as divergence lines); their own panes are shown elsewhere. "panes": only the indicators' own panes, the price hidden
-   * (the docked RSI chart); it follows `followRange` and cannot be scrolled on its own
+   * (the docked RSI chart); with `followRange` it follows the main chart, otherwise it scrolls on its own
    */
   paneMode?: "all" | "price" | "panes";
   /** the main chart writes its visible range here */
   publishRange?: RangeStore;
-  /** a "panes" chart shows the last `followBars` bars of this range */
+  /** a "panes" chart keeps the right edge and the candle spacing of this range (its own width shows more or fewer bars) */
   followRange?: RangeStore;
-  followBars?: number;
   /** false: signal texts are dropped (pattern names, targets, indicator marker texts such as "Vol ×2.9"); arrows, dots and lines stay */
   patternText?: boolean;
   tool: Tool;
@@ -160,7 +166,7 @@ export function PriceChart({ live: liveStore = NO_LIVE, liveKey = "", ...rest }:
 }
 
 function PriceChartView(props: Props) {
-  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0, paneMode = "all", publishRange, followRange, followBars = 120 } = props;
+  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0, paneMode = "all", publishRange, followRange } = props;
   const panesOnly = paneMode === "panes";
   const paneFor = useRef("");
   const host = useRef<HTMLDivElement>(null);
@@ -380,13 +386,14 @@ function PriceChartView(props: Props) {
     if (!c) return;
     main.current?.applyOptions({ visible: !panesOnly });
     c.priceScale("right", 0).applyOptions({ visible: !panesOnly });
-    c.applyOptions({ handleScroll: !panesOnly, handleScale: !panesOnly });
-  }, [panesOnly, chartType]);
+    const own = !(panesOnly && followRange);
+    c.applyOptions({ handleScroll: own, handleScale: own });
+  }, [panesOnly, chartType, followRange]);
   useEffect(() => {
     const c = chart.current;
     if (!c || !publishRange) return;
     const ts = c.timeScale();
-    const f = (r: { from: number; to: number } | null) => { if (r) publishRange.set({ from: r.from, to: r.to }); };
+    const f = (r: { from: number; to: number } | null) => { if (r) publishRange.set({ from: r.from, to: r.to, width: ts.width() }); };
     ts.subscribeVisibleLogicalRangeChange(f);
     f(ts.getVisibleLogicalRange());
     return () => ts.unsubscribeVisibleLogicalRangeChange(f);
@@ -396,11 +403,15 @@ function PriceChartView(props: Props) {
     if (!c || !followRange) return;
     const apply = () => {
       const r = followRange.get();
-      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) c.timeScale().setVisibleLogicalRange({ from: Math.max(r.from, r.to - followBars), to: r.to });
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) c.timeScale().setVisibleLogicalRange(followed(r, c.timeScale().width()));
     };
     apply();
-    return followRange.subscribe(apply);
-  }, [followRange, followBars]);
+    // a resized panel shows more or fewer bars at the same spacing
+    const ro = new ResizeObserver(() => requestAnimationFrame(apply));
+    if (host.current) ro.observe(host.current);
+    const off = followRange.subscribe(apply);
+    return () => { off(); ro.disconnect(); };
+  }, [followRange]);
 
   // colours: background, grid and candles (borders and wicks stay visible even for black-on-dark candles)
   useEffect(() => {
@@ -609,13 +620,13 @@ function PriceChartView(props: Props) {
     markers.current?.setMarkers(allMarkers.sort((a, b) => (a.time as number) - (b.time as number)));
 
     const follow = followRange?.get();
-    if (follow) c.timeScale().setVisibleLogicalRange({ from: Math.max(follow.from, follow.to - followBars), to: follow.to });
+    if (follow) c.timeScale().setVisibleLogicalRange(followed(follow, c.timeScale().width()));
     else if (fittedFor.current !== viewKey && bars.length) {
       c.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 12 });
       fittedFor.current = viewKey;
     }
     built.current = { deps, bars, marks, feeds };
-  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits, panePct, paneMode, panesOnly, followRange, followBars]);
+  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits, panePct, paneMode, panesOnly, followRange]);
 
   useEffect(() => { overlay.current.update({ shapes, hidden, selected }); }, [shapes, hidden, selected]);
   useEffect(() => { overlay.current.update({ events }); }, [events]);

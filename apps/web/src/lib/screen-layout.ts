@@ -18,13 +18,30 @@ export type ScreenLayout = {
   /** which side of the chart the panel column sits */ dockSide: "left" | "right";
   /** panels in their order, each shown or not */ panels: { id: DockPanel; show: boolean }[];
   /** share of the chart's height for each indicator pane (RSI…), 0 = as dragged */ panePct: number;
+  /**
+   * where RSI and the other pane indicators go: "dock" a panel in the panel column, "own" a column of its own beside
+   * the chart (a row under it on a portrait screen), "under" back under the chart as panes
+   */
+  rsiPlace: "dock" | "own" | "under";
+  /** the RSI chart follows the main chart's scroll and zoom (same candle spacing), or scrolls on its own */
+  rsiSync: boolean;
+  /** sizes in px set by dragging the borders; 0 = automatic */
+  sizes: { dock: number; rsiCol: number; rsiH: number; wl: number };
 };
+export const SIZE_LIMITS = { dock: [240, 720], rsiCol: [220, 1000], rsiH: [140, 900], wl: [200, 480] } as const;
+export const SIZE_DEFAULT = { dock: 320, rsiCol: 420, rsiH: 0, wl: 256 };
 
-export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (đồng bộ với chart)", scalpCard: "Thông số lệnh scalp", scalpDay: "Lệnh scalp hôm nay" };
+export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (khi đặt trong cột panel)", scalpCard: "Thông số lệnh scalp", scalpDay: "Lệnh scalp hôm nay" };
 export const SCREEN_DEFAULT: ScreenLayout = {
   menu: "left", watch: "right", dock: "auto", dockSide: "right",
   panels: [{ id: "rsi", show: true }, { id: "scalpCard", show: true }, { id: "scalpDay", show: true }], panePct: 25,
+  rsiPlace: "dock", rsiSync: true, sizes: SIZE_DEFAULT,
 };
+/** A dragged size kept within its limits (0 stays 0: automatic). */
+export function clampSize(k: keyof typeof SIZE_LIMITS, v: number) {
+  if (!Number.isFinite(v) || v <= 0) return k === "rsiH" ? 0 : SIZE_DEFAULT[k];
+  return Math.round(Math.min(SIZE_LIMITS[k][1], Math.max(SIZE_LIMITS[k][0], v)));
+}
 export { SCREEN_KEY };
 const PANE_PCTS = [0, 15, 20, 25, 30, 35, 40, 50];
 
@@ -43,6 +60,12 @@ export function cleanScreen(raw: unknown): ScreenLayout {
     dockSide: s.dockSide === "left" ? "left" : "right",
     panels: panels.filter((p, k) => panels.findIndex((q) => q.id === p.id) === k),
     panePct: PANE_PCTS.includes(Number(s.panePct)) ? Number(s.panePct) : d.panePct,
+    rsiPlace: s.rsiPlace === "own" || s.rsiPlace === "under" ? s.rsiPlace : "dock",
+    rsiSync: s.rsiSync !== false,
+    sizes: {
+      dock: clampSize("dock", Number(s.sizes?.dock)), rsiCol: clampSize("rsiCol", Number(s.sizes?.rsiCol)),
+      rsiH: clampSize("rsiH", Number(s.sizes?.rsiH)), wl: clampSize("wl", Number(s.sizes?.wl)),
+    },
   };
 }
 export { PANE_PCTS };
