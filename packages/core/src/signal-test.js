@@ -15,7 +15,7 @@
 // 15 000 bars of gold, oil, silver, BTC and ETH those early calls did no better than a coin; see summarize's edge.)
 // Micro wedges (stage "broken"): hit = TP1, fail = stop. Chart patterns (breakout with a target): hit = target,
 // fail = back beyond the breakout bar's opposite extreme.
-// Upthrust / Spring at the EMA (maRejections, stage "confirmed"): hit = its 2R target, fail = its stop. Each carries
+// Reversal candles at the EMA (maRejections: engulfing / evening-morning star): hit = its 2R target, fail = its stop. Each carries
 // its confluence checklist (trend, hiddenDiv, ema200, volume) so results can be filtered by any combination later.
 // Also: how often the Elliott count repaints (a wave point already confirmed moves or disappears later).
 // Every signal also has `r`: what it pays in units of its risk (|hit - close| / |fail - close| on a hit, -1 on a miss).
@@ -79,8 +79,8 @@ export const SIGNAL_KINDS = {
   resume: "Elliott: sau A-B-C xu hướng chạy tiếp",
   wedge: "Nêm nhỏ đã phá: chạm TP1 trước SL",
   pattern: "Mô hình giá đã phá: chạm mục tiêu",
-  upthrust: "Upthrust tại EMA (bán): chạm 2R trước SL",
-  spring: "Spring tại EMA (mua): chạm 2R trước SL",
+  upthrust: "Nến đảo chiều giảm tại EMA (Nhấn chìm / Sao Hôm, bán): chạm 2R trước SL",
+  spring: "Nến đảo chiều tăng tại EMA (Nhấn chìm / Sao Mai, mua): chạm 2R trước SL",
 };
 export const CONFLUENCE_IDS = ["trend", "hiddenDiv", "ema200", "volume"];
 

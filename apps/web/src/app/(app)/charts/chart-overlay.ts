@@ -173,7 +173,7 @@ function span(seconds: number): string {
 }
 
 /** Display settings of one automatic-reading layer (saved in the layout). */
-export type LayerKey = "chart" | "wedges" | "rejects" | "levels" | "periods" | "sessions" | "elliott";
+export type LayerKey = "chart" | "wedges" | "rejects" | "scalp" | "levels" | "periods" | "sessions" | "elliott";
 export type LayerStyle = {
   /** 0.1-1, multiplies the layer's own transparency */ opacity: number;
   /** 0.5-3, multiplies its line widths */ width: number;
@@ -181,16 +181,34 @@ export type LayerStyle = {
   /** Elliott: draw the line through the wave points */ path: boolean;
   /** one colour for every line and label of the layer; "" keeps the layer's own (by direction, by session…) */ color: string;
   /** "auto" keeps the layer's own dashes (neckline, provisional leg, session box…) */ dash: LayerDash;
+  /** reversal zones only: how each pattern is marked */ zone?: ZoneStyle;
 };
+/** How a reversal-candle zone is marked (the "rejects" layer). */
+export type ZoneStyle = {
+  /** colours of a sell / buy pattern; "" = the chart's down / up colour */ sellColor: string; buyColor: string;
+  /** shade the candles of the pattern */ fill: boolean;
+  /** "box" hugs the candles, "column" shades the whole height of the chart over them */ shape: "box" | "column";
+  /** px of room around the candles */ pad: number;
+  /** extra bars the zone reaches to the right */ extendBars: number;
+  /** label text: full (name, EMA, confluence), short (name only) or none */ label: "full" | "short" | "none";
+  /** label outside the zone (above a sell, below a buy) or inside its top corner */ labelPos: "outside" | "inside";
+  /** an arrow at the reversal candle */ arrow: boolean;
+  /** entry, stop and target lines after the pattern */ levels: boolean;
+  /** also show patterns whose stop was hit, faded */ showFailed: boolean;
+};
+export const ZONE_STYLE_DEFAULT: ZoneStyle = {
+  sellColor: "", buyColor: "", fill: true, shape: "box", pad: 4, extendBars: 0, label: "full", labelPos: "outside", arrow: false, levels: false, showFailed: false,
+};
+export const zoneStyleOf = (st: LayerStyle): ZoneStyle => ({ ...ZONE_STYLE_DEFAULT, ...st.zone });
 export type LineDash = "solid" | "dashed" | "dotted";
 export type LayerDash = "auto" | LineDash;
 export const LAYER_STYLE_DEFAULT: LayerStyle = { opacity: 1, width: 1, extend: 0, path: false, color: "", dash: "auto" };
-/** Layers whose defaults differ: the Upthrust/Spring zones start as a light wash (opacity 0.5 → 18% fill). */
+/** Layers whose defaults differ: the reversal zones start as a light wash (opacity 0.5 → 18% fill). */
 export const LAYER_DEFAULTS: Partial<Record<LayerKey, Partial<LayerStyle>>> = { rejects: { opacity: 0.5 } };
 /** A layer's style: its defaults, then what the user set. */
 export const layerStyleOf = (k: LayerKey, styles?: Partial<Record<LayerKey, LayerStyle>>): LayerStyle =>
   ({ ...LAYER_STYLE_DEFAULT, ...LAYER_DEFAULTS[k], ...styles?.[k] });
-const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "levels", "periods", "sessions", "elliott"];
+const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott"];
 const LINE_DASHES = new Set<string>(["solid", "dashed", "dotted"]);
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const isHex = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
@@ -205,6 +223,16 @@ export function cleanLayerStyles(raw: unknown): Partial<Record<LayerKey, LayerSt
       opacity: clamp(s.opacity, 0.1, 1, LAYER_DEFAULTS[k]?.opacity ?? 1), width: clamp(s.width, 0.5, 3, 1), extend: clamp(s.extend, -0.5, 2, 0), path: s.path === true,
       color: isHex(s.color) ? s.color : "", dash: typeof s.dash === "string" && LINE_DASHES.has(s.dash) ? s.dash as LineDash : "auto",
     };
+    if (k === "rejects" && s.zone && typeof s.zone === "object") {
+      const z = s.zone as Partial<ZoneStyle>, d = ZONE_STYLE_DEFAULT;
+      out[k]!.zone = {
+        sellColor: isHex(z.sellColor) ? z.sellColor : "", buyColor: isHex(z.buyColor) ? z.buyColor : "",
+        fill: typeof z.fill === "boolean" ? z.fill : d.fill, shape: z.shape === "column" ? "column" : "box",
+        pad: clamp(z.pad, 0, 16, d.pad), extendBars: Math.round(clamp(z.extendBars, 0, 50, 0)),
+        label: z.label === "short" || z.label === "none" ? z.label : "full", labelPos: z.labelPos === "inside" ? "inside" : "outside",
+        arrow: z.arrow === true, levels: z.levels === true, showFailed: z.showFailed === true,
+      };
+    }
   }
   return out;
 }
@@ -235,8 +263,13 @@ export type AutoDraw = {
   patterns: { layer?: LayerKey; name: string; status: string; bias: number; target: number | null; end: number; label: Pt; lines: { role: string; a: Pt; b: Pt }[] }[];
   levels: { layer?: LayerKey; price: number; from: number; label: string; color: string; width: number; dashed: boolean }[];
   sessions: { name: string; color: string; start: number; end: number; high: number; low: number }[];
-  /** Shaded pattern zones (Upthrust / Spring at the EMA): a light wash over the bars start..end, high..low; label above (bias < 0) or below. */
-  zones?: { layer?: LayerKey; bias: number; faded: boolean; start: number; end: number; high: number; low: number; label: string }[];
+  /** Shaded reversal-candle zones at the EMA (engulfing / evening-morning star): a light wash over the bars start..end, high..low; label above (bias < 0) or below. */
+  zones?: { layer?: LayerKey; bias: number; faded: boolean; start: number; end: number; high: number; low: number; label: string;
+    /** the label without EMA and confluence, for the short label */ short?: string; entry?: number; stop?: number; target?: number }[];
+  /** Hidden-divergence scalp: a vertical line where each divergence ends (bias > 0 buy), and each trade as a
+   * position box (stop side red, target side green) from its signal to its exit; `end` null = still running. */
+  vlines?: { layer?: LayerKey; t: number; bias: number; label: string }[];
+  trades?: { layer?: LayerKey; dir: number; start: number; end: number | null; entry: number; sl: number; tps: number[]; hits: number; label: string; live: boolean }[];
   /** Elliott count: its turning points with their labels ("" for the start), and one projected level. */
   waves?: {
     points: (Pt & { label: string; provisional: boolean })[]; target: { price: number; label: string } | null; color?: string;
@@ -410,7 +443,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawHtf(s); this.drawSessions(s); }),
   };
   private renderer: IPrimitivePaneRenderer = {
-    draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawPatterns(s); this.drawZones(s); this.drawWaves(s); this.drawShapes(s); }),
+    draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawPatterns(s); this.drawZones(s); this.drawScalp(s); this.drawWaves(s); this.drawShapes(s); }),
     drawBackground: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawLevels(s); this.drawEvents(s); }),
   };
   private underView: IPrimitivePaneView = { zOrder: (): PrimitivePaneViewZOrder => "bottom", renderer: () => this.under };
@@ -551,34 +584,123 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     ctx.restore();
   }
 
-  /** Upthrust / Spring zones: a light wash over the bars of the pattern (its strength is the layer's "Độ đậm nền"), and a small label. */
+  /**
+   * Reversal-candle zones: a light wash over the candles of the pattern (its strength is the layer's "Độ đậm nền"),
+   * shaped and labelled as the layer's zone style says, with an optional arrow and entry / stop / target lines.
+   */
   private drawZones({ context: ctx, mediaSize }: Media) {
     const zones = this.auto.zones;
     if (!zones?.length || !this.chart) return;
-    const half = this.chart.timeScale().options().barSpacing / 2;
+    const spacing = this.chart.timeScale().options().barSpacing, half = spacing / 2;
     ctx.save();
     ctx.font = "10px system-ui, sans-serif";
     for (const z of zones) {
-      const st = this.style(z.layer ?? "rejects");
+      const st = this.style(z.layer ?? "rejects"), zs = zoneStyleOf(st);
       const xa = this.x(z.start), xb = this.x(z.end), yh = this.y(z.high), yl = this.y(z.low);
       if (xa == null || xb == null || yh == null || yl == null || xb < -20 || xa > mediaSize.width + 20) continue;
-      const color = st.color || (z.bias < 0 ? COLOR.down : COLOR.up);
-      const x1 = xa - half, x2 = xb + half, top = yh - 4, h = yl - yh + 8;
-      ctx.globalAlpha = 0.36 * st.opacity * (z.faded ? 0.5 : 1);
-      ctx.fillStyle = color;
+      const color = (z.bias < 0 ? zs.sellColor : zs.buyColor) || st.color || (z.bias < 0 ? COLOR.down : COLOR.up);
+      const fade = z.faded ? 0.5 : 1;
+      const x1 = xa - half - zs.pad / 2, x2 = xb + half + zs.pad / 2 + zs.extendBars * spacing;
+      const column = zs.shape === "column";
+      const top = column ? 0 : yh - zs.pad, h = column ? mediaSize.height : yl - yh + 2 * zs.pad;
       ctx.beginPath();
-      ctx.roundRect(x1, top, x2 - x1, h, 3);
-      ctx.fill();
-      if (st.dash !== "auto") {   // an outline only when the user picks a line style for the layer
-        ctx.globalAlpha = Math.min(1, 0.4 + st.opacity);
+      ctx.roundRect(x1, top, x2 - x1, h, column ? 0 : 3);
+      if (zs.fill) {
+        ctx.globalAlpha = 0.36 * st.opacity * fade;
+        ctx.fillStyle = color;
+        ctx.fill();
+      }
+      if (st.dash !== "auto" || !zs.fill) {   // an outline when the user picks a line style, or when there is no fill
+        ctx.globalAlpha = Math.min(1, 0.4 + st.opacity) * fade;
         ctx.strokeStyle = color;
         ctx.lineWidth = st.width;
-        ctx.setLineDash(layerDash(st, []));
+        ctx.setLineDash(layerDash(st, st.dash === "auto" ? [4, 3] : []));
         ctx.stroke();
+        ctx.setLineDash([]);
       }
+      if (zs.arrow) {
+        const s = 5 + 2 * st.width, ax = xb, ay = z.bias < 0 ? (column ? yh - 6 : top - 4) : (column ? yl + 6 : top + h + 4);
+        ctx.globalAlpha = fade;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        if (z.bias < 0) { ctx.moveTo(ax - s, ay - s * 1.4); ctx.lineTo(ax + s, ay - s * 1.4); ctx.lineTo(ax, ay); }
+        else { ctx.moveTo(ax - s, ay + s * 1.4); ctx.lineTo(ax + s, ay + s * 1.4); ctx.lineTo(ax, ay); }
+        ctx.fill();
+      }
+      if (zs.levels && z.entry != null) {
+        const xe = xb + half, xf = Math.max(x2, xe + 12 * spacing);
+        for (const [p, c, t] of [[z.entry, COLOR.text, "Vào"], [z.stop, COLOR.down, "SL"], [z.target, COLOR.up, "TP 2R"]] as [number | undefined, string, string][]) {
+          const y = p == null ? null : this.y(p);
+          if (y == null) continue;
+          ctx.globalAlpha = 0.8 * fade;
+          ctx.strokeStyle = c;
+          ctx.lineWidth = 1;
+          ctx.setLineDash(t === "Vào" ? [] : [4, 3]);
+          ctx.beginPath(); ctx.moveTo(xe, y); ctx.lineTo(xf, y); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = ctx.strokeStyle as string;
+          ctx.fillText(t, xf + 3, y + 3);
+        }
+      }
+      const text = zs.label === "none" ? "" : zs.label === "short" ? z.short ?? z.label : z.label;
+      if (text && this.patternText) {
+        const w = ctx.measureText(text).width;
+        if (zs.labelPos === "inside") this.label(ctx, text, x1 + 2, (column ? (z.bias < 0 ? yh : yl) : top) + 14, color);
+        else this.label(ctx, text, (x1 + x2) / 2 - w / 2, z.bias < 0 ? (column ? yh - 8 : top - 5) - (zs.arrow ? 16 : 0) : (column ? yl + 18 : top + h + 13) + (zs.arrow ? 16 : 0), color);
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Hidden-divergence scalp: the vertical lines at each divergence's end and the trades as position boxes. */
+  private drawScalp({ context: ctx, mediaSize }: Media) {
+    const { vlines, trades } = this.auto;
+    if ((!vlines?.length && !trades?.length) || !this.chart) return;
+    const spacing = this.chart.timeScale().options().barSpacing;
+    ctx.save();
+    ctx.font = "10px system-ui, sans-serif";
+    for (const v of vlines ?? []) {
+      const st = this.style(v.layer ?? "scalp");
+      const x = this.x(v.t);
+      if (x == null || x < -5 || x > mediaSize.width + 5) continue;
+      const color = st.color || (v.bias > 0 ? COLOR.up : COLOR.down);
+      ctx.globalAlpha = 0.75 * st.opacity;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = st.width;
+      ctx.setLineDash(layerDash(st, [5, 4]));
+      ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, 0); ctx.lineTo(Math.round(x) + 0.5, mediaSize.height); ctx.stroke();
+      ctx.setLineDash([]);
+      if (this.patternText) this.label(ctx, v.label, x + 3, 14, color);
+    }
+    for (const t of trades ?? []) {
+      const st = this.style(t.layer ?? "scalp");
+      const xa = this.x(t.start), xe = t.end == null ? null : this.x(t.end);
+      if (xa == null) continue;
+      const x2 = xe ?? Math.max(xa + 20 * spacing, mediaSize.width - 70);
+      if (x2 < 0 || xa > mediaSize.width) continue;
+      const ye = this.y(t.entry), ys = this.y(t.sl), yt = this.y(t.tps[t.tps.length - 1]);
+      if (ye == null || ys == null || yt == null) continue;
+      const a = (t.live ? 0.22 : 0.12) * st.opacity;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = COLOR.down; ctx.fillRect(xa, Math.min(ye, ys), x2 - xa, Math.abs(ys - ye));
+      ctx.fillStyle = COLOR.up; ctx.fillRect(xa, Math.min(ye, yt), x2 - xa, Math.abs(yt - ye));
+      ctx.globalAlpha = t.live ? 0.9 : 0.55;
+      ctx.lineWidth = st.width;
+      t.tps.forEach((p, k) => {
+        const y = this.y(p);
+        if (y == null) return;
+        ctx.strokeStyle = COLOR.up;
+        ctx.setLineDash(k < t.hits ? [] : [3, 3]);
+        ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(x2, y); ctx.stroke();
+        if (t.live && this.patternText) { ctx.fillStyle = COLOR.up; ctx.fillText(`TP${k + 1}${k < t.hits ? " ✓" : ""}`, x2 + 3, y + 3); }
+      });
+      ctx.setLineDash([]);
+      ctx.strokeStyle = COLOR.text; ctx.beginPath(); ctx.moveTo(xa, ye); ctx.lineTo(x2, ye); ctx.stroke();
+      ctx.strokeStyle = COLOR.down; ctx.beginPath(); ctx.moveTo(xa, ys); ctx.lineTo(x2, ys); ctx.stroke();
       if (this.patternText) {
-        const w = ctx.measureText(z.label).width;
-        this.label(ctx, z.label, (x1 + x2) / 2 - w / 2, z.bias < 0 ? top - 5 : top + h + 13, color);
+        const color = t.dir > 0 ? COLOR.up : COLOR.down;
+        this.label(ctx, t.label, xa + 2, t.dir > 0 ? Math.max(ys, ye) + 14 : Math.min(ys, ye) - 4, color);
+        if (t.live) { ctx.globalAlpha = 0.9; ctx.fillStyle = COLOR.down; ctx.fillText("SL", x2 + 3, ys + 3); ctx.fillStyle = COLOR.text; ctx.fillText("Vào", x2 + 3, ye + 3); }
       }
     }
     ctx.restore();

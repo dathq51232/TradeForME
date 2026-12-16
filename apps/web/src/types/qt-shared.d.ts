@@ -109,19 +109,19 @@ declare module "@qt/core/patterns" {
   }): MicroWedge[];
   export type ConfluenceItem = { id: "trend" | "hiddenDiv" | "ema200" | "volume"; label: string; ok: boolean; detail: string };
   export type MaRejection = {
-    kind: "maRejectBear" | "maRejectBull"; name: string; bias: -1 | 1; i: number; time: number; peak: number; ma: number;
-    stage: "watching" | "confirmed" | "failed" | "faded"; score: number; reasons: string[];
-    zone: { start: number; end: number; high: number; low: number }; entry: number | null; stop: number | null; target: number | null;
+    kind: "maRejectBear" | "maRejectBull"; variant: "engulfing" | "star"; name: string; bias: -1 | 1; i: number; time: number; peak: number; ma: number;
+    stage: "confirmed" | "failed"; score: number; reasons: string[];
+    zone: { start: number; end: number; high: number; low: number }; entry: number; stop: number; target: number;
     checks: ConfluenceItem[]; confluence: number; withTrend: boolean;
   };
   export const MA_REJECTION_NAMES: Record<MaRejection["kind"], string>;
+  export const MA_REVERSAL_VARIANTS: Record<"bear" | "bull", Record<MaRejection["variant"], string>>;
   export const CONFLUENCE_LABELS: Record<ConfluenceItem["id"], string>;
   export function mainTrend(bars: Bar[], htfBars?: Bar[]): { state: ("up" | "down" | "side" | null)[]; source: "htf" | "chart" };
   export function confluenceChecklist(bars: Bar[], opts?: { htfBars?: Bar[]; main?: (string | null)[] }):
     { bias: -1 | 1; items: ConfluenceItem[]; count: number } | null;
   export function maRejections(bars: Bar[], opts?: {
-    period?: number; lookback?: number; tolAtr?: number; rallyAtr?: number; confirmBars?: number; dropAtr?: number;
-    failAtr?: number; minScore?: number; max?: number; levels?: number[]; htfBars?: Bar[]; main?: (string | null)[]; trendOnly?: boolean;
+    period?: number; lookback?: number; tolAtr?: number; rallyAtr?: number; bodyAtr?: number; minScore?: number; max?: number; levels?: number[]; htfBars?: Bar[]; main?: (string | null)[]; trendOnly?: boolean;
   }): MaRejection[];
   export function candlestickPatterns(bars: Bar[], opts?: { doji?: boolean }): CandlePattern[];
   export function closeLevels(bars: Bar[], opts?: { lookback?: number; max?: number; depth?: number }): CloseLevel[];
@@ -149,6 +149,24 @@ declare module "@qt/core/indicators" {
   export function compute(id: string, bars: Bar[], params?: Record<string, unknown>): Record<string, unknown> & { markers?: Marker[]; priceMarkers?: Marker[] };
   export function ema(src: number[], n: number): number[];
   export function rsiOf(src: number[], n?: number): number[];
+}
+
+declare module "@qt/core/scalp" {
+  type Bar = { time: number; open: number; high: number; low: number; close: number; volume?: number };
+  export type ScalpStatus = "pending" | "open" | "tp1" | "tp2" | "tp3" | "sl" | "cancelled" | "timeout";
+  export type ScalpTrade = {
+    dir: 1 | -1; name: string; i1: number; i2: number; p1: number; p2: number; r1: number; r2: number; divTime: number;
+    i: number; time: number; entryType: "market" | "limit"; entry: number; sl: number; tps: number[]; tpSource: ("level" | "swing" | "R")[];
+    atr: number; volRatio: number; risk: number; reasons: string[]; status: ScalpStatus; fillTime: number | null; exitTime: number | null;
+    hits: number; r: number | null;
+  };
+  export const SCALP_NAMES: { buy: string; sell: string };
+  export const SCALP_STATUS: Record<ScalpStatus, string>;
+  export function hiddenDivScalp(bars: Bar[], opts?: {
+    rsiLength?: number; left?: number; right?: number; minGap?: number; maxGap?: number; minDiff?: number;
+    trend?: "ema" | "main" | "off"; main?: (string | null)[]; expiry?: number; maxHold?: number; maxRiskAtr?: number;
+  }): ScalpTrade[];
+  export function scalpStats(trades: ScalpTrade[]): { n: number; closed: number; wins: number; losses: number; totalR: number; avgR: number | null };
 }
 
 declare module "@qt/core/signal-test" {

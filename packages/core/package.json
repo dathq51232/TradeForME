@@ -16,7 +16,8 @@
     "./rsi-tools": "./src/rsi-tools.js",
     "./trend": "./src/trend.js",
     "./elliott": "./src/elliott.js",
-    "./signal-test": "./src/signal-test.js"
+    "./signal-test": "./src/signal-test.js",
+    "./scalp": "./src/scalp.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\""

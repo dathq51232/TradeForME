@@ -175,7 +175,7 @@ function SignalsPanel({ bars, ready, digits, symbol, tf, dataKey }: { bars: Bar[
     <div className="grid gap-4">
       <Panel title="Thiết lập">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-          {([["upthrust", "Upthrust / Spring tại EMA"], ["elliott", "Sóng Elliott"], ["wedges", "Nêm nhỏ"], ["patterns", "Mô hình giá"]] as const).map(([k, label]) => (
+          {([["upthrust", "Nến đảo chiều tại EMA (Nhấn chìm / Sao Hôm – Sao Mai)"], ["elliott", "Sóng Elliott"], ["wedges", "Nêm nhỏ"], ["patterns", "Mô hình giá"]] as const).map(([k, label]) => (
             <label key={k} className="flex cursor-pointer items-center gap-1.5">
               <input type="checkbox" checked={detectors[k]} onChange={(e) => setDetectors((d) => ({ ...d, [k]: e.target.checked }))} /> {label}
             </label>
@@ -207,7 +207,7 @@ function SignalsPanel({ bars, ready, digits, symbol, tf, dataKey }: { bars: Bar[
           Chạy lùi từng nến: ở mỗi nến, bộ nhận diện chỉ thấy các nến tới thời điểm đó, như khi bạn nhìn biểu đồ lúc ấy. Mỗi dự báo có một mức <b className="text-up">đúng</b> và
           một mức <b className="text-down">sai</b> cố định ngay khi nó xuất hiện; các nến sau đó chạm mức nào trước thì tính mức đó (một nến chạm cả hai tính là sai).
           <b> Ngẫu nhiên</b> là tỷ lệ một đồng xu đạt được trên đúng các mức ấy (mức gần giá hơn thì dễ chạm trước hơn); <b>lợi thế</b> = tỷ lệ đúng − ngẫu nhiên mới là thứ bộ nhận diện thật sự thêm vào.
-          <b> R</b>: lãi/lỗ tính theo rủi ro của lệnh (Upthrust/Spring: đúng = +2R, sai = −1R). Với lịch sử dài, bộ nhận diện vẫn chỉ nhìn 1500 nến gần nhất ở mỗi bước, như trên biểu đồ.
+          <b> R</b>: lãi/lỗ tính theo rủi ro của lệnh (nến đảo chiều tại EMA: đúng = +2R, sai = −1R). Với lịch sử dài, bộ nhận diện vẫn chỉ nhìn 1500 nến gần nhất ở mỗi bước, như trên biểu đồ.
         </p>
       </Panel>
 
@@ -309,7 +309,7 @@ function ConfluencePanel({ setups, filter, onChange }: { setups: Signal[]; filte
   ];
   const toggle = (c: ConfluenceId) => onChange({ ...filter, need: { ...filter.need, [c]: !filter.need[c] } });
   return (
-    <Panel title="Hợp lưu Upthrust / Spring" action={<span className="text-xs text-muted">Chọn điều kiện để lọc: bảng, biểu đồ và danh sách cập nhật ngay, không cần chạy lại</span>}>
+    <Panel title="Hợp lưu nến đảo chiều tại EMA" action={<span className="text-xs text-muted">Chọn điều kiện để lọc: bảng, biểu đồ và danh sách cập nhật ngay, không cần chạy lại</span>}>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
         <span className="text-muted">Bắt buộc có:</span>
         {CONFLUENCE_IDS.map((c) => (
@@ -324,7 +324,7 @@ function ConfluencePanel({ setups, filter, onChange }: { setups: Signal[]; filte
         </label>
         <label className="flex items-center gap-1 text-muted">Chiều
           <select value={filter.side} onChange={(e) => onChange({ ...filter, side: e.target.value as SetupFilter["side"] })}>
-            <option value="both">Cả hai</option><option value="upthrust">Chỉ Upthrust (bán)</option><option value="spring">Chỉ Spring (mua)</option>
+            <option value="both">Cả hai</option><option value="upthrust">Chỉ bán (Nhấn chìm giảm / Sao Hôm)</option><option value="spring">Chỉ mua (Nhấn chìm tăng / Sao Mai)</option>
           </select>
         </label>
         <button onClick={() => onChange(NO_FILTER)} className="ml-auto rounded border border-border px-2 py-1 hover:bg-panel-2">↺ Bỏ lọc</button>
