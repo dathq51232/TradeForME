@@ -152,21 +152,25 @@ declare module "@qt/core/indicators" {
 }
 
 declare module "@qt/core/signal-test" {
-  export type SignalKind = "wave4" | "top" | "waveC" | "resume" | "wedge" | "pattern";
+  export type SignalKind = "wave4" | "top" | "waveC" | "resume" | "wedge" | "pattern" | "upthrust" | "spring";
+  export type ConfluenceId = "trend" | "hiddenDiv" | "ema200" | "volume";
   export type Signal = {
     kind: SignalKind; key: string; label: string; dir: 1 | -1; hit: number; fail: number; degree?: number;
-    time: number; i: number; close: number; base: number;
+    time: number; i: number; close: number; base: number; r: number | null;
+    score?: number; checks?: Record<ConfluenceId, boolean>; confluence?: number;
     outcome: "hit" | "miss" | "open" | "expired"; at: number | null; resolvedTime: number | null;
   };
-  export type KindSummary = { n: number; hit: number; miss: number; open: number; rate: number | null; base: number | null; edge: number | null; bars: number | null };
+  export type KindSummary = { n: number; hit: number; miss: number; open: number; rate: number | null; base: number | null; edge: number | null; bars: number | null; avgR: number | null; totalR: number };
   export type SignalTestResult = { signals: Signal[]; summary: Partial<Record<SignalKind, KindSummary>>; repaints: number; repaintPer100: number | null; steps: number };
   export type SignalTestOptions = {
-    detectors?: ("elliott" | "wedges" | "patterns")[]; warmup?: number; every?: number; horizon?: number;
+    detectors?: ("elliott" | "wedges" | "patterns" | "upthrust")[]; warmup?: number; every?: number; horizon?: number; window?: number;
+    upthrust?: { period?: number; htfBars?: Bar[] };
     elliott?: { depth?: number; minAtr?: number; upOnly?: boolean };
     predict?: { topNeedsDivergence?: boolean; topAfter24?: boolean; cAfterB?: boolean };
     onProgress?: (t: number) => void;
   };
   export const SIGNAL_KINDS: Record<SignalKind, string>;
+  export const CONFLUENCE_IDS: ConfluenceId[];
   export function signalTest(bars: Bar[], opts?: SignalTestOptions): SignalTestResult;
   export function summarize(signals: Signal[]): Partial<Record<SignalKind, KindSummary>>;
 }

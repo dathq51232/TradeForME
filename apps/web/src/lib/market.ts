@@ -30,8 +30,11 @@ const finish = (bars: Bar[], base: string, tf: string, limit: number) =>
 // api.binance.com answers 451 from US cloud regions; the market-data mirror does not.
 const BINANCE_HOSTS = [BINANCE_SPOT_HOST, "https://api.binance.com"];
 
-/** Spot klines, or with `futures` the USDⓈ-M perpetual klines (fapi answers 451 from US regions too: the caller falls back). */
-async function binance(ticker: string, tf: string, limit: number, futures = false): Promise<Bar[]> {
+/**
+ * Spot klines, or with `futures` the USDⓈ-M perpetual klines (fapi answers 451 from US regions too: the caller falls back).
+ * `end` (unix seconds): only bars that open before it, for paging back through history.
+ */
+async function binance(ticker: string, tf: string, limit: number, futures = false, end?: number): Promise<Bar[]> {
   const base = nativeBase(tf, BINANCE_NATIVE);
   if (!base) throw new Error(`Binance: no ${tf}`);
   const ratio = Math.max(1, Math.round(parseTf(tf).seconds / parseTf(base).seconds));
@@ -42,13 +45,13 @@ async function binance(ticker: string, tf: string, limit: number, futures = fals
   for (const host of futures ? [BINANCE_FUTURES_HOST] : BINANCE_HOSTS) {
     try {
       let out: Bar[] = [];
-      let end: number | null = null;
+      let before: number | null = end ? end * 1000 - 1 : null;
       while (out.length < want) {
         const n = Math.min(page, want - out.length);
-        const rows = await getJson(`${host}${path}?symbol=${ticker}&interval=${binanceInterval(base)}&limit=${n}${end ? `&endTime=${end}` : ""}`);
+        const rows = await getJson(`${host}${path}?symbol=${ticker}&interval=${binanceInterval(base)}&limit=${n}${before ? `&endTime=${before}` : ""}`);
         if (!rows.length) break;
         out = parseBinance(rows).concat(out);
-        end = rows[0][0] - 1;
+        before = rows[0][0] - 1;
         if (rows.length < n) break;
       }
       return finish(out, base, tf, limit);
@@ -88,25 +91,30 @@ async function broker(symbol: string, tf: string, limit: number): Promise<Bar[] 
   return finish(bars, "1m", tf, limit);
 }
 
-/** Bars for a supported symbol, trying the best source first. */
-export async function getBars(symbol: string, tf: string, limit: number): Promise<BarsResult> {
+/**
+ * Bars for a supported symbol, trying the best source first. With `end` (unix seconds) only bars opening before it:
+ * the backtest pages back through history this way. Binance goes back as far as it has; the broker feed is skipped,
+ * and Coinbase / Yahoo only return what their single request covers (an empty page ends the paging).
+ */
+export async function getBars(symbol: string, tf: string, limit: number, end?: number): Promise<BarsResult> {
   const info = SYMBOLS[symbol];
   if (!info) throw Object.assign(new Error(`Unknown symbol ${symbol}`), { status: 400 });
   const errors: string[] = [];
 
-  if (info.broker) {
+  const before = (bars: Bar[]) => (end ? bars.filter((b) => b.time < end).slice(-limit) : bars);
+  if (info.broker && !end) {
     const b = await broker(symbol, tf, limit).catch(() => null);
     if (b?.length) return { symbol, tf, bars: b, source: "Giá broker (EA master)", realtime: true };
   }
   if (info.binance) {
     try {
-      return { symbol, tf, bars: await binance(info.binance, tf, limit), source: `Binance ${info.binance}`, realtime: true };
+      return { symbol, tf, bars: await binance(info.binance, tf, limit, false, end), source: `Binance ${info.binance}`, realtime: true };
     } catch (e) { errors.push(String((e as Error).message)); }
   }
   if (info.futures && usesFutures(info, tf)) {
     try {
       const [raw, factor] = await Promise.all([
-        binance(info.futures, tf, limit, true),
+        binance(info.futures, tf, limit, true, end),
         fetchSpotUsdFactor((u) => fetch(u, { headers: UA, signal: AbortSignal.timeout(5000), cache: "no-store" }), info.futures),
       ]);
       return {
@@ -119,13 +127,13 @@ export async function getBars(symbol: string, tf: string, limit: number): Promis
   }
   if (info.coinbase) {
     try {
-      return { symbol, tf, bars: await coinbase(info.coinbase, tf, limit), source: `Coinbase ${info.coinbase}`, realtime: true };
+      return { symbol, tf, bars: before(await coinbase(info.coinbase, tf, limit)), source: `Coinbase ${info.coinbase}`, realtime: true };
     } catch (e) { errors.push(String((e as Error).message)); }
   }
   if (info.yahoo) {
     try {
       return {
-        symbol, tf, bars: await yahoo(info.yahoo, tf, limit), source: `Yahoo ${info.yahoo}`, realtime: false,
+        symbol, tf, bars: before(await yahoo(info.yahoo, tf, limit)), source: `Yahoo ${info.yahoo}`, realtime: false,
         note: `${info.proxy ?? info.yahoo}: giá tham khảo, có thể trễ và lệch so với giá broker.`,
       };
     } catch (e) { errors.push(String((e as Error).message)); }
