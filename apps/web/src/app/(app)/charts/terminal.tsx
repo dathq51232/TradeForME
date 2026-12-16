@@ -14,7 +14,7 @@ import { MarketBrief } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
 import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
-import { PriceChart, type ActiveIndicator, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
+import { PriceChart, rangeStore, type ActiveIndicator, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
 import { CHART_TEMPLATES, WAVE_COLORS, layerStyleOf, zoneStyleOf, type ZoneStyle, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
 import { elliottWaves } from "@qt/core/elliott";
 import { hiddenDivScalp, scalpStats, SCALP_STATUS, type ScalpTrade } from "@qt/core/scalp";
@@ -560,6 +560,7 @@ const NO_MARKERS: TimedMarker[] = [];
 const NO_LINES: PriceLineSpec[] = [];
 const NO_SHAPES: Shape[] = [];
 const noop = () => {};
+const NO_HLINES: { price: number; alert: boolean }[] = [];
 
 /**
  * The second chart beside the main one: its own symbol and timeframe (its own bars and live candle), the main
@@ -674,6 +675,8 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     return !h;
   });
   const chartApi = useRef<ChartHandle>(null);
+  // the main chart's visible range, followed by the docked RSI / indicator chart
+  const [chartRange] = useState(rangeStore);
   const shell = useRef<HTMLElement>(null);
   const history = useRef<Record<string, { hlines: number[]; shapes: Shape[] }[]>>({});
   const info = SYMBOLS[symbol];
@@ -1181,11 +1184,30 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   // the chart's own panels (scalp card, today's trades): a column beside the chart on a landscape screen, a row under
   // it on a portrait one, or over the chart, as the screen layout says; in the order picked there
   const dockMode: "side" | "below" | "float" = screen.dock === "auto" ? (landscape ? "side" : "below") : screen.dock;
-  const dockItems = auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0
-    ? screen.panels.filter((p) => p.show).map((p) => p.id === "scalpCard"
+  const shownIndicators = indHidden ? NO_INDICATORS : indicators;
+  // RSI and the other indicators with a pane of their own move into the panel column (not over the chart), so the
+  // chart keeps its height; what they draw on price (divergence lines) stays on the main chart
+  const rsiDocked = dockMode !== "float" && screen.panels.some((p) => p.id === "rsi" && p.show)
+    && shownIndicators.some((x) => BY_ID[x.id] && !BY_ID[x.id].overlay);
+  const scalpOn = auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0;
+  const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
+    if (p.id === "rsi") {
+      if (!rsiDocked) return [];
+      return [(
+        <div key={p.id} className={`relative overflow-hidden rounded-md border border-border ${dockMode === "side" ? "min-h-[220px] flex-1" : "h-60 sm:col-span-2"}`}>
+          <PriceChart bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators}
+            chartType={view.type} scaleMode="normal" magnet={false} style={{ ...view.style, volume: false }}
+            hlines={NO_HLINES} shapes={NO_SHAPES} hidden={false} selected={null} events={NO_EVENTS} auto={NO_AUTO} tradeMarkers={NO_MARKERS} tradeLines={NO_LINES} patternText={!textHidden}
+            tool={null} onAddLine={noop} onAddShape={noop} onSelect={noop} onChangeShape={noop} viewKey={`${key}:dock`}
+            live={live} liveKey={streamKey} paneMode="panes" followRange={chartRange} followBars={dockMode === "side" ? 90 : 160} />
+        </div>
+      )];
+    }
+    if (!scalpOn) return [];
+    return [p.id === "scalpCard"
       ? <ScalpCard key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />
-      : <ScalpDay key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />)
-    : [];
+      : <ScalpDay key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />];
+  });
   const dockPanels = !dockItems.length ? null
     : dockMode === "float" ? <>{dockItems}</>
     : dockMode === "side"
@@ -1701,7 +1723,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         <div className={`flex lg:min-h-0 lg:flex-1 ${dockMode === "side" ? "flex-row" : "flex-col lg:flex-row"}`}>
         {dockMode === "side" && screen.dockSide === "left" && dockPanels}
         <div className="relative h-[65vh] min-h-[420px] min-w-0 flex-1 lg:h-auto">
-          <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={indHidden ? NO_INDICATORS : indicators}
+          <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} paneMode={rsiDocked ? "price" : "all"} publishRange={chartRange}
             chartType={view.type} scaleMode={view.scale} magnet={view.magnet} style={view.style}
             hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={allLines} patternText={!textHidden} panePct={screen.panePct}
             tool={tool} onAddLine={addLine} onAddShape={addShape} onSelect={setSelected} onChangeShape={changeShape} viewKey={key}
