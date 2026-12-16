@@ -537,12 +537,12 @@ export function mainTrend(bars, htfBars) {
  *   volume     the biggest volume of bars i-2..i+1 is at least 1.5× the average of the 20 bars before them
  * @returns {{ id: "trend"|"hiddenDiv"|"ema200"|"volume", label: string, ok: boolean, detail: string }[]}
  */
-function checklistAt(bars, i, bias, ctx) {
-  const last = bars.length - 1, a = ctx.atr[i];
+function checklistAt(bars, i, bias, ctx, last = bars.length - 1) {
+  const a = ctx.atr[i];
   const want = bias < 0 ? "down" : "up", st = ctx.main[i];
   const trend = { id: "trend", label: CONFLUENCE_LABELS.trend, ok: st === want,
     detail: st == null ? "Chưa đủ dữ liệu khung lớn" : `Xu hướng chính: ${TREND_TEXT[st]}` };
-  const d = hiddenDivAt(bars, i, bias, { rsi: ctx.rsi, swings: bias < 0 ? ctx.highs : ctx.lows });
+  const d = hiddenDivAt(bars, i, bias, { rsi: ctx.rsi, swings: bias < 0 ? ctx.highs : ctx.lows }, last);
   const hiddenDiv = { id: "hiddenDiv", label: CONFLUENCE_LABELS.hiddenDiv, ok: !!d,
     detail: d ? `${bias < 0 ? "Giá đỉnh thấp hơn, RSI đỉnh cao hơn" : "Giá đáy cao hơn, RSI đáy thấp hơn"} (RSI ${d.r1.toFixed(0)} → ${d.r2.toFixed(0)})`
       : "Không thấy phân kỳ ẩn so với đỉnh/đáy sóng trước" };
@@ -569,8 +569,8 @@ function volumeCheck(bars, from, to) {
   return { id: "volume", label, ok: x >= 1.5, detail: `Volume gấp ${x.toFixed(1)}× trung bình 20 nến` };
 }
 /** The hidden divergence of `checklistAt` at bar i (price high/low of bars i-2..i+1), or null. */
-function hiddenDivAt(bars, i, bias, ctx) {
-  const last = bars.length - 1, rsi = ctx.rsi;
+function hiddenDivAt(bars, i, bias, ctx, last = bars.length - 1) {
+  const rsi = ctx.rsi;
   const ext = (k) => {
     let p = bias < 0 ? -Infinity : Infinity, r = bias < 0 ? -Infinity : Infinity;
     for (let m = Math.max(0, k - 2); m <= Math.min(last, k + 1); m++) {
@@ -617,10 +617,13 @@ function confluenceCtx(bars, opts) {
  */
 export function confluenceChecklist(bars, opts = {}) {
   if (bars.length < 30) return null;
-  const ctx = confluenceCtx(bars, opts);
-  const last = bars.length - 1;
+  return liveChecklist(bars, bars.length - 1, confluenceCtx(bars, opts));
+}
+
+/** The checklist as it stood when bar `last` closed (nothing after it is read). */
+function liveChecklist(bars, last, ctx) {
   const bias = ctx.main[last] === "up" ? 1 : -1;
-  const items = checklistAt(bars, last, bias, ctx);
+  const items = checklistAt(bars, last, bias, ctx, last);
   // EMA200 over the last 5 bars, not just around the last one
   const e = items[2];
   if (!e.ok) {
@@ -632,8 +635,55 @@ export function confluenceChecklist(bars, opts = {}) {
     if (dist <= 0.3 * ctx.atr[last]) items[2] = { ...e, ok: true, detail: "Giá vừa chạm EMA200 trong 5 nến gần nhất" };
   }
   // volume over the last 5 bars, like EMA200
-  items[3] = volumeCheck(bars, last - 4, last);
+  items[3] = volumeCheck(bars, Math.max(0, last - 4), last);
   return { bias, items, count: items.filter((x) => x.ok).length };
+}
+
+/**
+ * The history of the confluence checklist: the live checklist replayed bar by bar (each bar read as if it were the
+ * last one, so nothing ahead of it is used), kept as episodes of at least `minCount` items met on one side. An
+ * episode starts on the first bar that reaches `minCount` and lasts while the count stays there on the same side;
+ * it reports the bar where the most items were met (`i`, `time`, `count`, `items`) and the price move over the
+ * `ahead` bars after its start in ATR (`mfe` best for the side, `mae` worst; null when those bars are not there yet).
+ * @param {{ htfBars?: object[], main?: (string|null)[], minCount?: number, ahead?: number, from?: number }} [opts]
+ *   from: first time (unix s) to report; earlier bars still feed the indicators
+ * @returns {{ bias: -1|1, start: number, end: number, startTime: number, endTime: number, i: number, time: number,
+ *   count: number, items: { id: string, label: string, ok: boolean, detail: string }[], price: number, atr: number,
+ *   mfe: number|null, mae: number|null }[]} oldest first
+ */
+export function confluenceHistory(bars, opts = {}) {
+  const { minCount = 2, ahead = 12, from = -Infinity } = opts;
+  if (bars.length < 60) return [];
+  const ctx = confluenceCtx(bars, opts);
+  const out = [];
+  let cur = null;
+  const close = () => {
+    if (!cur) return;
+    const a = cur.atr, s = cur.start, p = cur.price;
+    if (s + ahead < bars.length && finite(a) && a > 0) {
+      let hi = -Infinity, lo = Infinity;
+      for (let k = s + 1; k <= s + ahead; k++) { hi = Math.max(hi, bars[k].high); lo = Math.min(lo, bars[k].low); }
+      cur.mfe = (cur.bias > 0 ? hi - p : p - lo) / a;
+      cur.mae = (cur.bias > 0 ? p - lo : hi - p) / a;
+    }
+    out.push(cur);
+    cur = null;
+  };
+  for (let i = 50; i < bars.length; i++) {
+    const c = liveChecklist(bars, i, ctx);
+    if (c.count < minCount || (cur && cur.bias !== c.bias)) close();
+    if (c.count < minCount) continue;
+    if (!cur) {
+      if (bars[i].time < from) continue;
+      cur = { bias: c.bias, start: i, end: i, startTime: bars[i].time, endTime: bars[i].time, i, time: bars[i].time,
+        count: c.count, items: c.items, price: bars[i].close, atr: ctx.atr[i], mfe: null, mae: null };
+    } else {
+      cur.end = i; cur.endTime = bars[i].time;
+      if (c.count > cur.count) { cur.i = i; cur.time = bars[i].time; cur.count = c.count; cur.items = c.items; }
+    }
+  }
+  if (cur) out.push(cur);   // still running: its move ahead is not known yet
+  return out;
 }
 
 /**

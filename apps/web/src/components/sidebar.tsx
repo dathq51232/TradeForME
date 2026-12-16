@@ -2,7 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  BriefcaseBusiness, ChartCandlestick, ChartColumn, Copy, History, LayoutGrid, NotebookPen, Radar, ScrollText, Settings,
+  BriefcaseBusiness, CalendarDays, ChartCandlestick, ChartColumn, Copy, History, LayoutGrid, NotebookPen, Radar, ScrollText, Settings,
   ShieldCheck, Wallet, type LucideIcon,
 } from "lucide-react";
 
@@ -12,6 +12,7 @@ const NAV: { href: string; label: string; icon: LucideIcon; soon?: string }[] = 
   { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
   { href: "/charts", label: "Biểu đồ", icon: ChartCandlestick },
   { href: "/backtest", label: "Backtest", icon: History },
+  { href: "/stats", label: "Thống kê hằng ngày", icon: CalendarDays },
   { href: "/accounts", label: "Tài khoản MT5", icon: Wallet },
   { href: "/copy", label: "Copy Trading", icon: Copy },
   { href: "/radar", label: "Radar thị trường", icon: Radar },

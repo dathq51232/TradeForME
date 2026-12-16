@@ -8,7 +8,7 @@ import type { ElliottCount } from "@qt/core/elliott";
 import type { ConfluenceItem } from "@qt/core/patterns";
 
 /** The Upthrust / Spring confluence checklist shown under the reading (built in terminal.tsx). */
-export type BriefChecklist = { title: string; bias: number; items: ConfluenceItem[]; count: number; trendSrc: string };
+export type BriefChecklist = { title: string; bias: number; items: ConfluenceItem[]; count: number; trendSrc: string; symbol?: string };
 
 // The right-hand panel under the watchlist: a live reading of the open chart (rule-based, recomputed on every price
 // update) and the long-term trend board of the main markets (daily closes, EMA50 / EMA200, same rules as the alerts).
@@ -176,7 +176,8 @@ function ChecklistCard({ c }: { c: BriefChecklist }) {
   return (
     <section className="grid gap-1.5" aria-label="Checklist hợp lưu">
       <div className="flex items-baseline justify-between">
-        <span className="font-medium text-foreground">☑ Checklist hợp lưu</span>
+        <span className="font-medium text-foreground">☑ Checklist hợp lưu
+          <a href={`/stats${c.symbol ? `?symbol=${c.symbol}` : ""}`} className="ml-2 text-[11px] font-normal text-accent hover:underline" title="Lịch sử hợp lưu và lệnh scalp theo từng ngày, mọi khung giờ">Lịch sử ›</a></span>
         <span className={`font-mono font-semibold ${full ? TONE[side] : c.count >= total - 1 ? "text-warn" : "text-muted"}`}>{c.count}/{total}</span>
       </div>
       <div className="flex gap-0.5" aria-hidden>

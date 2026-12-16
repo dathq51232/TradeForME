@@ -353,3 +353,25 @@ test('volume item: a spike of at least 1.5x the 20-bar average around the setup'
   const none = bars.map((b) => ({ ...b, volume: 0 }));
   assert.equal(P.maRejections(none, { period: 20 })[0].checks[3].detail, 'Không có dữ liệu volume');
 });
+
+test('confluenceHistory replays the live checklist bar by bar, without reading ahead', () => {
+  const j = JSON.parse(readFileSync(new URL('./fixtures/btc-1d.json', import.meta.url), 'utf8'));
+  const bars = Array.isArray(j) ? j : j.bars;
+  const hist = P.confluenceHistory(bars, { minCount: 2 });
+  assert.ok(hist.length > 0);
+  for (const e of hist) {
+    assert.ok(e.count >= 2 && e.items.filter((x) => x.ok).length === e.count);
+    assert.ok(e.start <= e.i && e.i <= e.end);
+    if (e.mfe != null) assert.ok(e.mfe >= -1e-9 || e.mae >= -1e-9);
+  }
+  // each episode's first bar shows the same checklist as the live one on the bars up to it
+  for (const e of hist.slice(-5)) {
+    const live = P.confluenceChecklist(bars.slice(0, e.start + 1));
+    assert.equal(live.bias, e.bias);
+    assert.ok(live.count >= 2);
+  }
+  // episodes don't overlap, and a later start reported with `from` is the same episode
+  for (let k = 1; k < hist.length; k++) assert.ok(hist[k].start > hist[k - 1].end);
+  const from = hist[Math.floor(hist.length / 2)].startTime;
+  assert.ok(P.confluenceHistory(bars, { from }).every((e) => e.startTime >= from));
+});
