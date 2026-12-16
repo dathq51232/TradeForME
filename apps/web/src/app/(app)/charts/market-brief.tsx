@@ -5,6 +5,10 @@ import { trendSummary, type TrendSummary } from "@qt/core/trend";
 import { ema, rsiOf } from "@qt/core/indicators";
 import { closeLevels } from "@qt/core/patterns";
 import type { ElliottCount } from "@qt/core/elliott";
+import type { ConfluenceItem } from "@qt/core/patterns";
+
+/** The Upthrust / Spring confluence checklist shown under the reading (built in terminal.tsx). */
+export type BriefChecklist = { title: string; bias: number; items: ConfluenceItem[]; count: number; trendSrc: string };
 
 // The right-hand panel under the watchlist: a live reading of the open chart (rule-based, recomputed on every price
 // update) and the long-term trend board of the main markets (daily closes, EMA50 / EMA200, same rules as the alerts).
@@ -90,8 +94,8 @@ function buildBrief(bars: Bar[], digits: number, tfLabel: string, daily: Row | u
   return out;
 }
 
-export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, onPick }: {
-  symbol: string; tfLabel: string; bars: Bar[]; digits: number; elliott: ElliottCount | null;
+export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, checklist, onPick }: {
+  symbol: string; tfLabel: string; bars: Bar[]; digits: number; elliott: ElliottCount | null; checklist?: BriefChecklist | null;
   quotes: Record<string, { price: number; changePct: number } | null | undefined>; onPick: (symbol: string) => void;
 }) {
   const rows = useTrendBoard(symbol);
@@ -128,6 +132,8 @@ export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, on
         <p className="text-muted/70">Tự động theo quy tắc, cập nhật theo từng giá. Chỉ để tham khảo, không phải khuyến nghị.</p>
       </section>
 
+      {checklist && <ChecklistCard c={checklist} />}
+
       <section className="grid gap-1">
         <div className="flex items-baseline justify-between">
           <span className="font-medium text-foreground">Trend dài hạn</span>
@@ -160,5 +166,35 @@ export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, on
         <p className="text-muted/70">% cạnh trend: đóng cửa so với EMA200 ngày. Bấm một mã để mở biểu đồ.</p>
       </section>
     </div>
+  );
+}
+
+/** Confluence checklist, one condition per row: a tick or a cross, the condition, and what was read under it. */
+function ChecklistCard({ c }: { c: BriefChecklist }) {
+  const total = c.items.length, full = c.count === total;
+  const side = c.bias < 0 ? "down" : "up";
+  return (
+    <section className="grid gap-1.5" aria-label="Checklist hợp lưu">
+      <div className="flex items-baseline justify-between">
+        <span className="font-medium text-foreground">☑ Checklist hợp lưu</span>
+        <span className={`font-mono font-semibold ${full ? TONE[side] : c.count >= total - 1 ? "text-warn" : "text-muted"}`}>{c.count}/{total}</span>
+      </div>
+      <div className="flex gap-0.5" aria-hidden>
+        {c.items.map((x) => <span key={x.id} className={`h-1 flex-1 rounded-full ${x.ok ? (side === "down" ? "bg-down" : "bg-up") : "bg-panel-2"}`} />)}
+      </div>
+      <span className="text-muted">{c.title}</span>
+      <ul className="grid gap-1">
+        {c.items.map((x) => (
+          <li key={x.id} className="flex gap-1.5 leading-snug">
+            <span className={`w-3 shrink-0 text-center font-semibold ${x.ok ? "text-up" : "text-muted/60"}`} aria-label={x.ok ? "đạt" : "chưa đạt"}>{x.ok ? "✓" : "✗"}</span>
+            <span>
+              <span className={x.ok ? "text-foreground" : "text-foreground/70"}>{x.id === "trend" ? `${x.label} (${c.trendSrc})` : x.label}</span>
+              <span className="block text-muted">{x.detail}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="text-muted/70">Đủ {total}/{total} là hợp lưu mạnh nhất. Chỉ để tham khảo, không phải khuyến nghị.</p>
+    </section>
   );
 }
