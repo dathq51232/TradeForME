@@ -172,6 +172,24 @@ export function autoHtf(tf: string) {
 }
 
 /**
+ * Bars of the main-trend timeframe (`trendTf`, e.g. 4H under a 1H chart): enough of them (400) for EMA200, refreshed
+ * every 5 minutes; null while off or loading.
+ */
+export function useTrendBars(symbol: string, trendTf: string | null): Bar[] | null {
+  const [got, setGot] = useState<{ key: string; bars: Bar[] } | null>(null);
+  const key = trendTf ? `${symbol}:${trendTf}` : "";
+  useEffect(() => {
+    if (!trendTf) return;
+    let alive = true;
+    const run = () => fetchBars(symbol, trendTf, 400).then((r) => { if (alive && !r.error) setGot({ key: `${symbol}:${trendTf}`, bars: r.bars }); });
+    run();
+    const t = setInterval(run, 300_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [symbol, trendTf]);
+  return useMemo(() => (got && got.key === key ? got.bars : null), [got, key]);
+}
+
+/**
  * Higher-timeframe bars of `symbol`, refreshed every minute; null while off. How many: enough to cover the
  * lower-timeframe chart (`tf` bars back), at least a few.
  */

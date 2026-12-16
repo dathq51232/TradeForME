@@ -4,6 +4,7 @@
 // The rules are this project's own, written from the textbook descriptions of each pattern. Results are a
 // reading aid, not signals.
 import { atr as atrOf, ema as emaOf, periodKey, rsiOf } from "./indicators.js";
+import { trendSeries } from "./trend.js";
 
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 
@@ -492,34 +493,152 @@ export function candlestickPatterns(bars, { doji = false } = {}) {
   return out;
 }
 
-// ---------- rejection at a slow moving average (từ chối tại MA chậm) ----------
+// ---------- Upthrust / Spring at a slow EMA, with a confluence checklist ----------
 
-export const MA_REJECTION_NAMES = { maRejectBear: "Từ chối tại MA (bán)", maRejectBull: "Từ chối tại MA (mua)" };
+export const MA_REJECTION_NAMES = { maRejectBear: "Upthrust tại EMA", maRejectBull: "Spring tại EMA" };
+export const CONFLUENCE_LABELS = { trend: "Thuận xu hướng chính", hiddenDiv: "Phân kỳ / hội tụ ẩn (RSI)", ema200: "Tín hiệu ngay EMA200" };
 
 /**
- * Price that has been living under a slow EMA rallies up into it, pokes at it (often a wick through it) and is
- * thrown back: the turning points a trader circles where a rally dies on the dynamic resistance. Mirrored for a
- * drop into the EMA from above. One reading per rally: the bar with the highest high around the touch.
- * Needs: at least 70% of the 20 closes before the touch under the EMA; a rally of at least `rallyAtr` ATR off the
- * low of the 12 bars before; the high within `tolAtr` ATR of the EMA (or through it); and some sign of rejection
- * (a long upper wick, a poke through the EMA that closes back under it, or a bearish candle pattern) unless the
- * drop that follows confirms it. Score 0–100:
- *   +25 long upper wick (at least half the range)      +25 pierced the EMA and closed back under it (bull trap)
- *   +15 bearish candle pattern on the touch or the 2 bars after   +15 EMA sloping down
- *   +10 volume on the touch ≥ 1.5× the 20-bar average   +10 a key level or an earlier swing high within 0.3 ATR
- * stage: "watching" (touch seen, the next `confirmBars` bars not done yet) → "confirmed" (a close `dropAtr` ATR under
- * the touch's high and under the EMA) or "failed" (a close `failAtr` ATR over the EMA first) / "faded" (neither).
+ * Main (higher-timeframe) trend for every bar of `bars`: "up" | "down" | "side" | null, from trendSeries (EMA50 vs
+ * EMA200 and the close vs EMA200, two closes to flip) on `htfBars`, using only higher-timeframe bars already closed
+ * when the chart bar closes (no look-ahead). Without enough higher-timeframe bars (210) the chart's own bars are used.
+ * @returns {{ state: (string|null)[], source: "htf"|"chart" }}
+ */
+export function mainTrend(bars, htfBars) {
+  if (!htfBars || htfBars.length < 210) return { state: trendSeries(bars).state, source: "chart" };
+  const { state } = trendSeries(htfBars);
+  const stepOf = (bs) => {
+    let s = Infinity;
+    for (let k = Math.max(1, bs.length - 20); k < bs.length; k++) s = Math.min(s, bs[k].time - bs[k - 1].time);
+    return Number.isFinite(s) && s > 0 ? s : 0;
+  };
+  const hs = stepOf(htfBars), cs = stepOf(bars);
+  const out = [];
+  let k = -1;
+  for (const b of bars) {
+    while (k + 1 < htfBars.length && htfBars[k + 1].time + hs <= b.time + cs) k++;
+    out.push(k >= 0 ? state[k] : null);
+  }
+  return { state: out, source: "htf" };
+}
+
+/**
+ * The confluence checklist for a setup of side `bias` (-1 sell / Upthrust, 1 buy / Spring) at bar `i`:
+ *   trend      the main trend at i agrees (down for a sell, up for a buy)
+ *   hiddenDiv  hidden divergence on RSI(14), drawn the way a trader draws it: an earlier swing high (3 bars each side,
+ *              5–60 bars back, nothing higher since) above the setup's high, while RSI there (its highest within 2 bars)
+ *              is at least 1 point under RSI at the setup (sell: lower high in price, higher high in RSI; buy mirrored)
+ *   ema200     the bars i-2..i+1 trade within 0.3 ATR of EMA200
+ * @returns {{ id: "trend"|"hiddenDiv"|"ema200", label: string, ok: boolean, detail: string }[]}
+ */
+function checklistAt(bars, i, bias, ctx) {
+  const last = bars.length - 1, a = ctx.atr[i];
+  const want = bias < 0 ? "down" : "up", st = ctx.main[i];
+  const trend = { id: "trend", label: CONFLUENCE_LABELS.trend, ok: st === want,
+    detail: st == null ? "Chưa đủ dữ liệu khung lớn" : `Xu hướng chính: ${TREND_TEXT[st]}` };
+  const d = hiddenDivAt(bars, i, bias, { rsi: ctx.rsi, swings: bias < 0 ? ctx.highs : ctx.lows });
+  const hiddenDiv = { id: "hiddenDiv", label: CONFLUENCE_LABELS.hiddenDiv, ok: !!d,
+    detail: d ? `${bias < 0 ? "Giá đỉnh thấp hơn, RSI đỉnh cao hơn" : "Giá đáy cao hơn, RSI đáy thấp hơn"} (RSI ${d.r1.toFixed(0)} → ${d.r2.toFixed(0)})`
+      : "Không thấy phân kỳ ẩn so với đỉnh/đáy sóng trước" };
+  let dist = Infinity;
+  for (let k = Math.max(0, i - 2); k <= Math.min(last, i + 1); k++) {
+    const e = ctx.e200[k];
+    if (!finite(e)) continue;
+    dist = Math.min(dist, e > bars[k].high ? e - bars[k].high : e < bars[k].low ? bars[k].low - e : 0);
+  }
+  const ema200 = { id: "ema200", label: CONFLUENCE_LABELS.ema200, ok: dist <= 0.3 * a,
+    detail: !Number.isFinite(dist) ? "EMA200 chưa đủ dữ liệu" : dist === 0 ? "Nến chạm / xuyên EMA200" : `Cách EMA200 ${(dist / a).toFixed(1)} ATR` };
+  return [trend, hiddenDiv, ema200];
+}
+/** The hidden divergence of `checklistAt` at bar i (price high/low of bars i-2..i+1), or null. */
+function hiddenDivAt(bars, i, bias, ctx) {
+  const last = bars.length - 1, rsi = ctx.rsi;
+  const ext = (k) => {
+    let p = bias < 0 ? -Infinity : Infinity, r = bias < 0 ? -Infinity : Infinity;
+    for (let m = Math.max(0, k - 2); m <= Math.min(last, k + 1); m++) {
+      p = bias < 0 ? Math.max(p, bars[m].high) : Math.min(p, bars[m].low);
+      if (finite(rsi[m])) r = bias < 0 ? Math.max(r, rsi[m]) : Math.min(r, rsi[m]);
+    }
+    return { p, r };
+  };
+  const now = ext(i);
+  if (!finite(now.r)) return null;
+  let best = null, beyond = bias < 0 ? -Infinity : Infinity; // the most extreme price since the candidate swing
+  for (let k = i - 3; k >= Math.max(0, i - 60); k--) {
+    beyond = bias < 0 ? Math.max(beyond, bars[k + 1].high) : Math.min(beyond, bars[k + 1].low);
+    const q = ctx.swings.get(k);
+    if (q == null || i - k < 5) continue;
+    if (bias < 0 ? beyond > q : beyond < q) continue;          // something went past this swing since: not the structure
+    const then = ext(k);
+    if (!finite(then.r)) continue;
+    if (bias < 0 ? q > now.p && then.r <= now.r - 1 : q < now.p && then.r >= now.r + 1) { best = { r1: then.r, r2: now.r, i1: k }; break; }
+  }
+  return best;
+}
+const TREND_TEXT = { up: "Tăng", down: "Giảm", side: "Đi ngang / chưa rõ" };
+
+function confluenceCtx(bars, opts) {
+  const closes = bars.map((b) => b.close);
+  const rsi = rsiOf(closes, 14);
+  return {
+    atr: atrSeries(bars), e200: emaOf(closes, 200), rsi,
+    main: opts.main ?? mainTrend(bars, opts.htfBars).state,
+    // swing highs by bar for a sell, swing lows for a buy: both kept, looked up by side
+    highs: new Map(swingPivots(bars, 3).filter((p) => p.kind === "H").map((p) => [p.i, p.price])),
+    lows: new Map(swingPivots(bars, 3).filter((p) => p.kind === "L").map((p) => [p.i, p.price])),
+  };
+}
+
+/**
+ * The checklist as it stands on the last bar, for the side the main trend points to (a down trend looks for an
+ * Upthrust, an up trend for a Spring; sideways checks the sell side and fails the trend item). The hidden
+ * divergence is read at the last bar; EMA200 counts when the last 5 bars came within 0.3 ATR of it.
+ * @param {{ htfBars?: object[], main?: (string|null)[] }} [opts]
+ * @returns {{ bias: -1|1, items: { id: string, label: string, ok: boolean, detail: string }[], count: number } | null}
+ */
+export function confluenceChecklist(bars, opts = {}) {
+  if (bars.length < 30) return null;
+  const ctx = confluenceCtx(bars, opts);
+  const last = bars.length - 1;
+  const bias = ctx.main[last] === "up" ? 1 : -1;
+  const items = checklistAt(bars, last, bias, ctx);
+  // EMA200 over the last 5 bars, not just around the last one
+  const e = items[2];
+  if (!e.ok) {
+    let dist = Infinity;
+    for (let k = last - 4; k <= last; k++) {
+      const v = ctx.e200[k];
+      if (finite(v)) dist = Math.min(dist, v > bars[k].high ? v - bars[k].high : v < bars[k].low ? bars[k].low - v : 0);
+    }
+    if (dist <= 0.3 * ctx.atr[last]) items[2] = { ...e, ok: true, detail: "Giá vừa chạm EMA200 trong 5 nến gần nhất" };
+  }
+  return { bias, items, count: items.filter((x) => x.ok).length };
+}
+
+/**
+ * Upthrust (sell): price that has been living under a slow EMA rallies into it, pokes at it (often a wick through
+ * it) and is thrown back. Spring (buy) mirrors it on a drop into the EMA from above. One reading per rally; touches
+ * that follow within 3 bars of the last one are merged into it.
+ * Needs: at least 70% of the 20 closes before the touch on the far side of the EMA; a rally of at least `rallyAtr`
+ * ATR off the low of the 12 bars before; the high within `tolAtr` ATR of the EMA (or through it); and a sign of
+ * rejection (a long upper wick, a poke through the EMA that closes back under it, or a bearish candle pattern).
+ * Score 0–100 as before (wick 25, trap 25, candle 15, EMA slope 15, volume 10, key level 10); stage: "watching" →
+ * "confirmed" (a close `dropAtr` ATR under the peak and under the EMA within `confirmBars` bars) or "failed" /
+ * "faded". Each reading carries the confluence checklist (`checks`, `confluence` = items met) and `withTrend`.
+ * With `trendOnly`, readings against the main trend are left out.
  * A reading aid, not a signal.
  * @param {{ period?: number, lookback?: number, tolAtr?: number, rallyAtr?: number, confirmBars?: number,
- *   dropAtr?: number, failAtr?: number, minScore?: number, max?: number, levels?: number[] }} [opts]
+ *   dropAtr?: number, failAtr?: number, minScore?: number, max?: number, levels?: number[], htfBars?: object[],
+ *   main?: (string|null)[], trendOnly?: boolean }} [opts]
  * @returns {{ kind: "maRejectBear"|"maRejectBull", name: string, bias: -1|1, i: number, time: number, peak: number,
  *   ma: number, stage: "watching"|"confirmed"|"failed"|"faded", score: number, reasons: string[],
  *   zone: { start: number, end: number, high: number, low: number }, entry: number|null, stop: number|null,
- *   target: number|null }[]} newest first
+ *   target: number|null, checks: { id: string, label: string, ok: boolean, detail: string }[], confluence: number,
+ *   withTrend: boolean }[]} newest first
  */
 export function maRejections(bars, opts = {}) {
   const { period = 200, lookback = 300, tolAtr = 0.3, rallyAtr = 1.5, confirmBars = 4, dropAtr = 1, failAtr = 0.5,
-    minScore = 40, max = 10 } = opts;
+    minScore = 40, max = 10, trendOnly = false } = opts;
   if (bars.length < Math.min(period, 50) + 25) return [];
   const levels = opts.levels ?? closeLevels(bars, { max: 8 }).map((l) => l.price);
   const flip = (b) => ({ time: b.time, open: -b.open, high: -b.low, low: -b.high, close: -b.close, volume: b.volume });
@@ -531,7 +650,14 @@ export function maRejections(bars, opts = {}) {
     zone: { ...r.zone, high: -r.zone.low, low: -r.zone.high }, entry: neg(r.entry), stop: neg(r.stop), target: neg(r.target),
     reasons: r.reasons.map((s) => BULL_REASON[s] ?? s),
   }));
-  return [...down, ...up].sort((a, b) => b.time - a.time).slice(0, max);
+  const ctx = confluenceCtx(bars, opts);
+  return [...down, ...up]
+    .map((r) => {
+      const checks = checklistAt(bars, r.i, r.bias, ctx);
+      return { ...r, checks, confluence: checks.filter((c) => c.ok).length, withTrend: checks[0].ok };
+    })
+    .filter((r) => !trendOnly || r.withTrend)
+    .sort((a, b) => b.time - a.time).slice(0, max);
 }
 
 const BULL_REASON = {
@@ -545,7 +671,7 @@ const BEAR_CANDLES = new Set(["shootingStar", "bearEngulfing", "eveningStar", "d
 const FLIP_NAME = { shootingStar: "hammer", bearEngulfing: "bullEngulfing", eveningStar: "morningStar", darkCloud: "piercing",
   tweezerTop: "tweezerBottom", bearHarami: "bullHarami", hangingMan: "invHammer", threeCrows: "threeSoldiers" };
 
-/** Bearish rejections (the bullish ones run through this on flipped bars). */
+/** Upthrusts (the Springs run through this on flipped bars). */
 function bearRejections(bars, levels, { period, lookback, tolAtr, rallyAtr, confirmBars, dropAtr, failAtr, minScore }) {
   const n = bars.length, last = n - 1;
   const atr = atrSeries(bars);
@@ -555,7 +681,7 @@ function bearRejections(bars, levels, { period, lookback, tolAtr, rallyAtr, conf
   for (const c of candlestickPatterns(bars)) if (BEAR_CANDLES.has(c.kind)) candles.set(c.i, c.kind);
   const piv = swingPivots(bars, 3).filter((p) => p.kind === "H");
   const out = [];
-  let next = Math.max(30, n - lookback);
+  let next = Math.max(30, n - lookback), lastJ = -Infinity;
   for (let i = next; i <= last; i++) {
     if (i < next) continue;
     const e = ma[i], a = atr[i], b = bars[i];
@@ -579,9 +705,10 @@ function bearRejections(bars, levels, { period, lookback, tolAtr, rallyAtr, conf
     let trap = false;
     for (let k = i; k <= Math.min(last, p + 1); k++) if (bars[k].high > ma[k] + 0.1 * atr[k] && bars[k].close < ma[k]) trap = true;
     if (trap) { score += 25; reasons.push("Xuyên lên MA rồi đóng lại dưới (bẫy tăng)"); }
+    let candle = false;
     for (let k = i; k <= Math.min(last, p + 2); k++) {
       const c = candles.get(k);
-      if (c) { score += 15; reasons.push(CANDLE_PATTERN_NAMES[flipped ? FLIP_NAME[c] : c]); break; }
+      if (c) { score += 15; reasons.push(CANDLE_PATTERN_NAMES[flipped ? FLIP_NAME[c] : c]); candle = true; break; }
     }
     if (ep < ma[p - 10]) { score += 15; reasons.push("MA dốc xuống"); }
     let vs = 0;
@@ -597,7 +724,7 @@ function bearRejections(bars, levels, { period, lookback, tolAtr, rallyAtr, conf
       if (bars[k].close <= pk.high - dropAtr * atr[k] && bars[k].close < ma[k]) { stage = "confirmed"; j = k; break; }
     }
     if (stage === "watching" && p + confirmBars <= last) stage = "faded";
-    const rejected = reasons.some((r) => r === "Râu trên dài" || r.startsWith("Xuyên") || Object.values(CANDLE_PATTERN_NAMES).includes(r));
+    const rejected = reasons[0] === "Râu trên dài" || trap || candle;
     next = Math.max(p, j) + 1;  // one reading per rally
     if (!(rejected || stage === "confirmed") || score < minScore) continue;
 
@@ -606,12 +733,20 @@ function bearRejections(bars, levels, { period, lookback, tolAtr, rallyAtr, conf
     const entry = stage === "confirmed" ? bars[j].close : null;
     const stop = entry != null ? pk.high + 0.1 * ap : null;
     const target = entry != null ? entry - 2 * (stop - entry) : null;
-    out.push({
+    const r = {
       kind: "maRejectBear", name: MA_REJECTION_NAMES.maRejectBear, bias: -1, i: p, time: pk.time, peak: pk.high, ma: ep,
       stage, score: Math.min(100, score), reasons,
       zone: { start: bars[Math.max(0, p - 2)].time, end: bars[j].time, high: zh, low: zl },
       entry, stop, target,
-    });
+    };
+    // a touch right after the last reading is the same top: merge them (the higher peak leads)
+    const prev = out[out.length - 1];
+    if (prev && p - 2 <= lastJ + 3) {
+      const lead = r.peak > prev.peak ? r : prev;
+      out[out.length - 1] = { ...lead, score: Math.max(r.score, prev.score),
+        zone: { start: prev.zone.start, end: r.zone.end, high: Math.max(zh, prev.zone.high), low: Math.min(zl, prev.zone.low) } };
+    } else out.push(r);
+    lastJ = j;
   }
   return out;
 }

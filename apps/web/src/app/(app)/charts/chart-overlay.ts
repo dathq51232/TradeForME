@@ -185,6 +185,11 @@ export type LayerStyle = {
 export type LineDash = "solid" | "dashed" | "dotted";
 export type LayerDash = "auto" | LineDash;
 export const LAYER_STYLE_DEFAULT: LayerStyle = { opacity: 1, width: 1, extend: 0, path: false, color: "", dash: "auto" };
+/** Layers whose defaults differ: the Upthrust/Spring zones start as a light wash (opacity 0.5 → 18% fill). */
+export const LAYER_DEFAULTS: Partial<Record<LayerKey, Partial<LayerStyle>>> = { rejects: { opacity: 0.5 } };
+/** A layer's style: its defaults, then what the user set. */
+export const layerStyleOf = (k: LayerKey, styles?: Partial<Record<LayerKey, LayerStyle>>): LayerStyle =>
+  ({ ...LAYER_STYLE_DEFAULT, ...LAYER_DEFAULTS[k], ...styles?.[k] });
 const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "levels", "periods", "sessions", "elliott"];
 const LINE_DASHES = new Set<string>(["solid", "dashed", "dotted"]);
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
@@ -197,7 +202,7 @@ export function cleanLayerStyles(raw: unknown): Partial<Record<LayerKey, LayerSt
     const s = src[k];
     if (!s || typeof s !== "object") continue;
     out[k] = {
-      opacity: clamp(s.opacity, 0.1, 1, 1), width: clamp(s.width, 0.5, 3, 1), extend: clamp(s.extend, -0.5, 2, 0), path: s.path === true,
+      opacity: clamp(s.opacity, 0.1, 1, LAYER_DEFAULTS[k]?.opacity ?? 1), width: clamp(s.width, 0.5, 3, 1), extend: clamp(s.extend, -0.5, 2, 0), path: s.path === true,
       color: isHex(s.color) ? s.color : "", dash: typeof s.dash === "string" && LINE_DASHES.has(s.dash) ? s.dash as LineDash : "auto",
     };
   }
@@ -230,7 +235,7 @@ export type AutoDraw = {
   patterns: { layer?: LayerKey; name: string; status: string; bias: number; target: number | null; end: number; label: Pt; lines: { role: string; a: Pt; b: Pt }[] }[];
   levels: { layer?: LayerKey; price: number; from: number; label: string; color: string; width: number; dashed: boolean }[];
   sessions: { name: string; color: string; start: number; end: number; high: number; low: number }[];
-  /** Circled zones (rejections at a slow MA): an ellipse round the bars start..end, high..low, label above (bias < 0) or below. */
+  /** Shaded pattern zones (Upthrust / Spring at the EMA): a light wash over the bars start..end, high..low; label above (bias < 0) or below. */
   zones?: { layer?: LayerKey; bias: number; faded: boolean; start: number; end: number; high: number; low: number; label: string }[];
   /** Elliott count: its turning points with their labels ("" for the start), and one projected level. */
   waves?: {
@@ -281,7 +286,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   }
   updateAllViews() {}
 
-  private style(k: LayerKey): LayerStyle { return { ...LAYER_STYLE_DEFAULT, ...this.auto.styles?.[k] }; }
+  private style(k: LayerKey): LayerStyle { return layerStyleOf(k, this.auto.styles); }
 
   private x(t: number) {
     return this.chart?.timeScale().logicalToCoordinate(this.index.logical(t) as Logical) ?? null;
@@ -546,7 +551,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     ctx.restore();
   }
 
-  /** Rejection zones: a hand-drawn-looking ellipse round the bars, like a trader circling them, and a small label. */
+  /** Upthrust / Spring zones: a light wash over the bars of the pattern (its strength is the layer's "Độ đậm nền"), and a small label. */
   private drawZones({ context: ctx, mediaSize }: Media) {
     const zones = this.auto.zones;
     if (!zones?.length || !this.chart) return;
@@ -558,16 +563,22 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
       const xa = this.x(z.start), xb = this.x(z.end), yh = this.y(z.high), yl = this.y(z.low);
       if (xa == null || xb == null || yh == null || yl == null || xb < -20 || xa > mediaSize.width + 20) continue;
       const color = st.color || (z.bias < 0 ? COLOR.down : COLOR.up);
-      const cx = (xa + xb) / 2, cy = (yh + yl) / 2;
-      const rx = Math.max(8, (xb - xa) / 2 + half + 4), ry = Math.max(10, (yl - yh) / 2 + 6);
-      ctx.globalAlpha = (z.faded ? 0.4 : 0.9) * st.opacity;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2 * st.width;
-      ctx.setLineDash(layerDash(st, z.faded ? [4, 3] : []));
-      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      const x1 = xa - half, x2 = xb + half, top = yh - 4, h = yl - yh + 8;
+      ctx.globalAlpha = 0.36 * st.opacity * (z.faded ? 0.5 : 1);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.roundRect(x1, top, x2 - x1, h, 3);
+      ctx.fill();
+      if (st.dash !== "auto") {   // an outline only when the user picks a line style for the layer
+        ctx.globalAlpha = Math.min(1, 0.4 + st.opacity);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = st.width;
+        ctx.setLineDash(layerDash(st, []));
+        ctx.stroke();
+      }
       if (this.patternText) {
         const w = ctx.measureText(z.label).width;
-        this.label(ctx, z.label, cx - w / 2, z.bias < 0 ? cy - ry - 6 : cy + ry + 14, color);
+        this.label(ctx, z.label, (x1 + x2) / 2 - w / 2, z.bias < 0 ? top - 5 : top + h + 13, color);
       }
     }
     ctx.restore();

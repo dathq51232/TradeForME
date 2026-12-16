@@ -107,15 +107,21 @@ declare module "@qt/core/patterns" {
   export function microWedges(bars: Bar[], opts?: {
     depth?: number; lookback?: number; impulseAtr?: number; maxImpulseBars?: number; readyScore?: number; max?: number; levels?: number[];
   }): MicroWedge[];
+  export type ConfluenceItem = { id: "trend" | "hiddenDiv" | "ema200"; label: string; ok: boolean; detail: string };
   export type MaRejection = {
     kind: "maRejectBear" | "maRejectBull"; name: string; bias: -1 | 1; i: number; time: number; peak: number; ma: number;
     stage: "watching" | "confirmed" | "failed" | "faded"; score: number; reasons: string[];
     zone: { start: number; end: number; high: number; low: number }; entry: number | null; stop: number | null; target: number | null;
+    checks: ConfluenceItem[]; confluence: number; withTrend: boolean;
   };
   export const MA_REJECTION_NAMES: Record<MaRejection["kind"], string>;
+  export const CONFLUENCE_LABELS: Record<ConfluenceItem["id"], string>;
+  export function mainTrend(bars: Bar[], htfBars?: Bar[]): { state: ("up" | "down" | "side" | null)[]; source: "htf" | "chart" };
+  export function confluenceChecklist(bars: Bar[], opts?: { htfBars?: Bar[]; main?: (string | null)[] }):
+    { bias: -1 | 1; items: ConfluenceItem[]; count: number } | null;
   export function maRejections(bars: Bar[], opts?: {
     period?: number; lookback?: number; tolAtr?: number; rallyAtr?: number; confirmBars?: number; dropAtr?: number;
-    failAtr?: number; minScore?: number; max?: number; levels?: number[];
+    failAtr?: number; minScore?: number; max?: number; levels?: number[]; htfBars?: Bar[]; main?: (string | null)[]; trendOnly?: boolean;
   }): MaRejection[];
   export function candlestickPatterns(bars: Bar[], opts?: { doji?: boolean }): CandlePattern[];
   export function closeLevels(bars: Bar[], opts?: { lookback?: number; max?: number; depth?: number }): CloseLevel[];
