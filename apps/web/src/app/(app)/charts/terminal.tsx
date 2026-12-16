@@ -16,7 +16,7 @@ import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState 
 import { PriceChart, type ActiveIndicator, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
 import { CHART_TEMPLATES, WAVE_COLORS, LAYER_STYLE_DEFAULT, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
 import { elliottWaves } from "@qt/core/elliott";
-import { candlestickPatterns, chartPatterns, closeLevels, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
+import { candlestickPatterns, chartPatterns, closeLevels, maRejections, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
 import type { TradesResponse } from "@/app/api/trades/route";
 import type { CalendarEvent } from "@/app/api/calendar/route";
 
@@ -26,7 +26,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -75,9 +75,10 @@ const CANDLE_PRESETS = [
   { label: "Xanh dương / Cam", up: "#4f8cff", down: "#f5a142" },
   { label: "Xám / Đen", up: "#9aa4b2", down: "#000000" },
 ];
-const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
+const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
   { key: "chart", label: "Mô hình giá", hint: "Tam giác tăng/giảm/cân, tam giác mở rộng (tam giác ngược), nêm, hai đỉnh/hai đáy, vai đầu vai" },
   { key: "wedges", label: "Nêm nhỏ tiếp diễn (báo sớm)", hint: "Sau một nhịp mạnh, giá hồi trong nêm hẹp dần; chấm điểm 0–100 (key level/EMA21, khối lượng, biên độ, RSI) và báo Sẵn sàng trước khi phá" },
+  { key: "rejects", label: "Từ chối tại MA chậm (vùng khoanh đỏ)", hint: "Giá nằm dưới EMA chậm, hồi lên chạm/xuyên EMA rồi bị đẩy xuống (râu trên dài, bẫy tăng, nến đảo chiều); ngược lại cho phía mua. Khoanh vùng, chấm điểm 0–100, báo khi xác nhận" },
   { key: "candles", label: "Mô hình nến", hint: "Búa, sao băng, nhấn chìm, harami, sao mai/sao hôm, ba chàng lính/ba con quạ, nhíp, marubozu…" },
   { key: "levels", label: "Key level theo giá đóng cửa", hint: "Vùng giá nến hay đóng cửa và đảo chiều; nét đậm hơn = mạnh hơn" },
   { key: "periods", label: "Giá đóng cửa ngày/tuần/tháng trước", hint: "Theo lịch UTC" },
@@ -175,7 +176,8 @@ function OutputStyleControls({ ind, onChange }: { ind: ActiveIndicator; onChange
     </div>
   );
 }
-const STYLED_LAYERS = new Set<string>(["chart", "wedges", "levels", "periods", "sessions", "elliott"]);
+const STYLED_LAYERS = new Set<string>(["chart", "wedges", "rejects", "levels", "periods", "sessions", "elliott"]);
+const REJECT_MAS = [50, 100, 200];
 const DEPTHS = [{ v: 3, label: "Nhạy" }, { v: 5, label: "Vừa" }, { v: 8, label: "Chặt" }];
 const STATUS_VI: Record<string, string> = { forming: "đang hình thành", ready: "sẵn sàng phá", breakoutUp: "đã phá lên", breakoutDown: "đã phá xuống", failed: "thất bại", expired: "hết hiệu lực" };
 
@@ -866,6 +868,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     return {
       patterns: auto.chart && bs.length ? chartPatterns(bs, { depth: auto.depth, max: 6 }) : [],
       wedges: auto.wedges && bs.length ? microWedges(bs, { max: 3 }) : [],
+      rejects: auto.rejects && bs.length ? maRejections(bs, { period: auto.rejectMa, lookback: 400, max: 8 }).filter((r) => r.stage !== "failed") : [],
       // markers only on the latest bars, and without marubozu (a strong bar, not a reversal), to keep the chart readable
       candles: auto.candles && bs.length ? candlestickPatterns(bs).filter((c) => c.i >= bs.length - 80 && !c.kind.endsWith("Marubozu")) : [],
       levels: auto.levels && bs.length ? closeLevels(bs, { max: 6 }) : [],
@@ -875,7 +878,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     };
   }, [rawBars, auto, step]);
   const autoDraw = useMemo<AutoDraw>(() => {
-    if (!found.patterns.length && !found.wedges.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
+    if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
     return {
       styles: auto.styles,
       // the three newest patterns that still matter; older ones stay listed only while they are recent
@@ -891,6 +894,10 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         ...found.periods.map((p) => ({ layer: "periods" as const, price: p.price, from: p.time, color: COLORS.muted, width: 1, dashed: true, label: `${p.label} ${fmt(p.price, info.digits)}` })),
       ],
       sessions: found.sessions,
+      zones: found.rejects.map((r) => ({
+        layer: "rejects" as const, bias: r.bias, faded: r.stage === "faded", ...r.zone,
+        label: `${r.bias < 0 ? "Từ chối EMA" : "Đỡ EMA"}${auto.rejectMa} · ${r.score}đ`,
+      })),
       waves: found.elliott && {
         points: found.elliott.points.map((q) => ({ t: q.time, p: q.price, label: q.label, provisional: q.provisional })),
         target: found.elliott.target,
@@ -902,7 +909,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         },
       },
     };
-  }, [found, info.digits, auto.waveColor, auto.styles]);
+  }, [found, info.digits, auto.waveColor, auto.styles, auto.rejectMa]);
   const chartMarkers = useMemo<TimedMarker[]>(() => [
     ...tradeMarkers,
     // candlestick-pattern labels belong to pattern recognition: "Ẩn tất cả" takes them off too
@@ -915,6 +922,19 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const sessionNow = auto.sessions && clock ? sessionStatus(Math.floor(clock / 1000)) : null;
   const patternChips = found.patterns.filter((p) => p.status !== "expired").slice(0, 4);
   const wedgeChips = found.wedges.filter((w) => w.stage !== "expired").slice(0, 3);
+  const rejectChips = found.rejects.filter((r) => r.stage !== "faded").slice(0, 3);
+  // báo khi vùng từ chối mới nhất được xác nhận trên 3 nến gần nhất (mỗi vùng báo một lần)
+  const rejectSeen = useRef(new Set<string>());
+  const liveReject = found.rejects[0];
+  const rejectKey = liveReject && liveReject.stage === "confirmed" && rawBars?.length
+    && liveReject.zone.end >= rawBars[rawBars.length - 1].time - 3 * step ? `${symbol}${liveReject.kind}${liveReject.time}` : "";
+  useEffect(() => {
+    if (!rejectKey || !liveReject || rejectSeen.current.has(rejectKey)) return;
+    rejectSeen.current.add(rejectKey);
+    const text = `${liveReject.name} EMA${auto.rejectMa} xác nhận${liveReject.entry != null ? ` tại ${fmt(liveReject.entry, info.digits)}` : ""} (${liveReject.score} điểm)`;
+    setNotice(`🔔 ${symbol}: ${text}`);
+    if (document.hasFocus() === false && typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(`${symbol} · ${text}`);
+  }, [rejectKey, liveReject, symbol, info.digits, auto.rejectMa]);
   // báo khi nêm nhỏ mới nhất chuyển sang Sẵn sàng / Đã phá (mỗi trạng thái báo một lần)
   const wedgeSeen = useRef(new Set<string>());
   const liveWedge = found.wedges[0];
@@ -1192,6 +1212,17 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                     {styleFor === l.key && <LayerStyleControls k={l.key as LayerKey} value={layerStyle(l.key as LayerKey)} onChange={(s) => setLayerStyle(l.key as LayerKey, s)} />}
                   </div>
                 ))}
+                {auto.rejects && (
+                  <div className="flex items-center gap-2 px-1" title="Đường MA chậm dùng làm kháng cự/hỗ trợ động cho lớp Từ chối tại MA">
+                    <span className="text-muted">EMA cho vùng từ chối</span>
+                    <span className="flex rounded border border-border">
+                      {REJECT_MAS.map((p) => (
+                        <button key={p} onClick={() => setAuto((a) => ({ ...a, rejectMa: p }))}
+                          className={`px-1.5 py-0.5 ${auto.rejectMa === p ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>{p}</button>
+                      ))}
+                    </span>
+                  </div>
+                )}
                 {auto.elliott && (
                   <div className="grid gap-1.5 rounded border border-border px-2 py-1.5">
                     <span className="text-foreground">Sóng Elliott</span>
@@ -1295,11 +1326,11 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         )}
 
         {/* automatic pattern recognition: its own folding row */}
-        {(wedgeChips.length > 0 || patternChips.length > 0 || liveCandle) && (
+        {(wedgeChips.length > 0 || rejectChips.length > 0 || patternChips.length > 0 || liveCandle) && (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs">
             <PanelToggle panel="pat" title="Thu gọn / mở rộng hàng nhận diện" className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-muted hover:bg-panel-2 hover:text-foreground">
               <span aria-hidden className="pat-collapsed:hidden">▾</span><span aria-hidden className="pat-expanded:hidden">▸</span>
-              Nhận diện ({wedgeChips.length + patternChips.length + (liveCandle ? 1 : 0) + (found.elliott ? 1 : 0)})
+              Nhận diện ({wedgeChips.length + rejectChips.length + patternChips.length + (liveCandle ? 1 : 0) + (found.elliott ? 1 : 0)})
             </PanelToggle>
             <span className={`contents pat-collapsed:hidden ${indHidden ? "[&>*]:opacity-50" : ""}`}>
             {found.elliott && (
@@ -1326,6 +1357,18 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                 ].join("\n")}
                 className={`rounded border px-1.5 py-0.5 ${w.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${w.stage === "ready" ? "animate-pulse font-semibold" : ""} ${w.stage === "failed" ? "opacity-60" : ""}`}>
                 ◢ {w.name} · {STATUS_VI[w.status] ?? w.status} · {w.score}đ{w.entry != null ? ` · vào ${fmt(w.entry, info.digits)} SL ${fmt(w.stop ?? 0, info.digits)}` : ""}
+              </span>
+            ))}
+            {rejectChips.map((r) => (
+              <span key={`${r.kind}${r.time}`}
+                title={[
+                  `EMA${auto.rejectMa} ${fmt(r.ma, info.digits)} · đỉnh/đáy chạm ${fmt(r.peak, info.digits)} lúc ${new Date(r.time * 1000).toLocaleString("vi-VN")}`,
+                  r.reasons.length ? `Điểm ${r.score}/100: ${r.reasons.join(", ")}` : `Điểm ${r.score}/100`,
+                  r.entry != null ? `Vào ${fmt(r.entry, info.digits)} · SL ${fmt(r.stop ?? 0, info.digits)} · TP 2R ${fmt(r.target ?? 0, info.digits)}` : "Chờ nến xác nhận (đóng cửa xa đỉnh ≥ 1 ATR và dưới EMA)",
+                  "Chỉ để tham khảo, không phải khuyến nghị.",
+                ].join("\n")}
+                className={`rounded border px-1.5 py-0.5 ${r.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${r.stage === "watching" ? "animate-pulse" : ""}`}>
+                ◯ {r.name} EMA{auto.rejectMa} · {r.stage === "confirmed" ? "đã xác nhận" : "đang theo dõi"} · {r.score}đ{r.entry != null ? ` · vào ${fmt(r.entry, info.digits)} SL ${fmt(r.stop ?? 0, info.digits)}` : ""}
               </span>
             ))}
             {patternChips.map((p) => (

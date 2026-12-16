@@ -173,7 +173,7 @@ function span(seconds: number): string {
 }
 
 /** Display settings of one automatic-reading layer (saved in the layout). */
-export type LayerKey = "chart" | "wedges" | "levels" | "periods" | "sessions" | "elliott";
+export type LayerKey = "chart" | "wedges" | "rejects" | "levels" | "periods" | "sessions" | "elliott";
 export type LayerStyle = {
   /** 0.1-1, multiplies the layer's own transparency */ opacity: number;
   /** 0.5-3, multiplies its line widths */ width: number;
@@ -185,7 +185,7 @@ export type LayerStyle = {
 export type LineDash = "solid" | "dashed" | "dotted";
 export type LayerDash = "auto" | LineDash;
 export const LAYER_STYLE_DEFAULT: LayerStyle = { opacity: 1, width: 1, extend: 0, path: false, color: "", dash: "auto" };
-const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "levels", "periods", "sessions", "elliott"];
+const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "levels", "periods", "sessions", "elliott"];
 const LINE_DASHES = new Set<string>(["solid", "dashed", "dotted"]);
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const isHex = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
@@ -230,6 +230,8 @@ export type AutoDraw = {
   patterns: { layer?: LayerKey; name: string; status: string; bias: number; target: number | null; end: number; label: Pt; lines: { role: string; a: Pt; b: Pt }[] }[];
   levels: { layer?: LayerKey; price: number; from: number; label: string; color: string; width: number; dashed: boolean }[];
   sessions: { name: string; color: string; start: number; end: number; high: number; low: number }[];
+  /** Circled zones (rejections at a slow MA): an ellipse round the bars start..end, high..low, label above (bias < 0) or below. */
+  zones?: { layer?: LayerKey; bias: number; faded: boolean; start: number; end: number; high: number; low: number; label: string }[];
   /** Elliott count: its turning points with their labels ("" for the start), and one projected level. */
   waves?: {
     points: (Pt & { label: string; provisional: boolean })[]; target: { price: number; label: string } | null; color?: string;
@@ -403,7 +405,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawHtf(s); this.drawSessions(s); }),
   };
   private renderer: IPrimitivePaneRenderer = {
-    draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawPatterns(s); this.drawWaves(s); this.drawShapes(s); }),
+    draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawPatterns(s); this.drawZones(s); this.drawWaves(s); this.drawShapes(s); }),
     drawBackground: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawLevels(s); this.drawEvents(s); }),
   };
   private underView: IPrimitivePaneView = { zOrder: (): PrimitivePaneViewZOrder => "bottom", renderer: () => this.under };
@@ -539,6 +541,33 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
             ctx.font = "11px system-ui, sans-serif";
           }
         }
+      }
+    }
+    ctx.restore();
+  }
+
+  /** Rejection zones: a hand-drawn-looking ellipse round the bars, like a trader circling them, and a small label. */
+  private drawZones({ context: ctx, mediaSize }: Media) {
+    const zones = this.auto.zones;
+    if (!zones?.length || !this.chart) return;
+    const half = this.chart.timeScale().options().barSpacing / 2;
+    ctx.save();
+    ctx.font = "10px system-ui, sans-serif";
+    for (const z of zones) {
+      const st = this.style(z.layer ?? "rejects");
+      const xa = this.x(z.start), xb = this.x(z.end), yh = this.y(z.high), yl = this.y(z.low);
+      if (xa == null || xb == null || yh == null || yl == null || xb < -20 || xa > mediaSize.width + 20) continue;
+      const color = st.color || (z.bias < 0 ? COLOR.down : COLOR.up);
+      const cx = (xa + xb) / 2, cy = (yh + yl) / 2;
+      const rx = Math.max(8, (xb - xa) / 2 + half + 4), ry = Math.max(10, (yl - yh) / 2 + 6);
+      ctx.globalAlpha = (z.faded ? 0.4 : 0.9) * st.opacity;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2 * st.width;
+      ctx.setLineDash(layerDash(st, z.faded ? [4, 3] : []));
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+      if (this.patternText) {
+        const w = ctx.measureText(z.label).width;
+        this.label(ctx, z.label, cx - w / 2, z.bias < 0 ? cy - ry - 6 : cy + ry + 14, color);
       }
     }
     ctx.restore();

@@ -12,7 +12,7 @@ export const DEFAULT_LAYOUT: LayoutState = {
   indicators: [{ uid: "ema20", id: "ema", params: { length: 20, source: "close" } }, { uid: "rsi", id: "rsi", params: {} }],
   overlays: { trades: true, events: true },
   view: { type: "candles", scale: "normal", magnet: false, style: DEFAULT_STYLE, htf: null, htfOpacity: 1 },
-  auto: { chart: true, wedges: true, candles: true, levels: true, periods: false, sessions: true, elliott: true, waveUpOnly: false, waveColor: "#e879f9", depth: 5, styles: {} },
+  auto: { chart: true, wedges: true, rejects: true, rejectMa: 200, candles: true, levels: true, periods: false, sessions: true, elliott: true, waveUpOnly: false, waveColor: "#e879f9", depth: 5, styles: {} },
   split: null,
 };
 const CHART_TYPES = new Set(["candles", "hollow", "heikin", "bars", "line", "area"]);
@@ -57,6 +57,8 @@ export function cleanLayout(raw: unknown): LayoutState {
     auto: {
       chart: typeof s.auto?.chart === "boolean" ? s.auto.chart : DEFAULT_LAYOUT.auto.chart,
       wedges: typeof s.auto?.wedges === "boolean" ? s.auto.wedges : DEFAULT_LAYOUT.auto.wedges,
+      rejects: typeof s.auto?.rejects === "boolean" ? s.auto.rejects : DEFAULT_LAYOUT.auto.rejects,
+      rejectMa: [50, 100, 200].includes(Number(s.auto?.rejectMa)) ? Number(s.auto?.rejectMa) : DEFAULT_LAYOUT.auto.rejectMa,
       candles: typeof s.auto?.candles === "boolean" ? s.auto.candles : DEFAULT_LAYOUT.auto.candles,
       levels: typeof s.auto?.levels === "boolean" ? s.auto.levels : DEFAULT_LAYOUT.auto.levels,
       periods: typeof s.auto?.periods === "boolean" ? s.auto.periods : DEFAULT_LAYOUT.auto.periods,

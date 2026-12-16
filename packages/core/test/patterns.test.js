@@ -229,3 +229,37 @@ test('micro wedge on BTCUSDT 15m: rising wedge (top rising slower than a curving
   assert.equal(broken.stage, 'broken');
   assert.ok(Math.abs(broken.entry - 67041) < 1);
 });
+
+test('rejection at a slow EMA: rally into it from below, wick through, thrown back', () => {
+  // 60 bars falling 0.5 a bar (the EMA20 lags about 5 above), a 3-bar rally, a spike through the EMA that closes
+  // back under it, then a drop
+  const bars = [];
+  let c = 130;
+  for (let i = 0; i < 60; i++) { const o = c; c -= 0.5; bars.push(bar(i, o, o + 0.2, c - 0.2, c)); }
+  for (const d of [1.5, 1.5, 1.5]) { const o = c; c += d; bars.push(bar(bars.length, o, c + 0.2, o - 0.2, c)); }
+  { const o = c; bars.push(bar(bars.length, o, o + 4, o - 0.2, o - 0.3)); c = o - 0.3; }   // long upper wick
+  for (let k = 0; k < 4; k++) { const o = c; c -= 1.2; bars.push(bar(bars.length, o, o + 0.2, c - 0.2, c)); }
+  const [r] = P.maRejections(bars, { period: 20 });
+  assert.ok(r, 'found');
+  assert.equal(r.kind, 'maRejectBear');
+  assert.equal(r.i, 63);
+  assert.equal(r.stage, 'confirmed');
+  assert.ok(r.reasons.includes('Râu trên dài'), r.reasons.join());
+  assert.ok(r.reasons.some((s) => s.startsWith('Xuyên')), r.reasons.join());
+  assert.ok(r.stop > r.peak && r.target < r.entry);
+
+  const flip = bars.map((b) => ({ ...b, open: 200 - b.open, close: 200 - b.close, high: 200 - b.low, low: 200 - b.high }));
+  const [u] = P.maRejections(flip, { period: 20 });
+  assert.equal(u.kind, 'maRejectBull');
+  assert.equal(u.bias, 1);
+  assert.equal(u.stage, 'confirmed');
+  assert.ok(u.reasons.includes('Râu dưới dài'), u.reasons.join());
+  assert.ok(u.stop < u.peak && u.target > u.entry);
+});
+
+test('no rejection reading while price just trends along under the EMA', () => {
+  const bars = [];
+  let c = 130;
+  for (let i = 0; i < 120; i++) { const o = c; c -= 0.5; bars.push(bar(i, o, o + 0.2, c - 0.2, c)); }
+  assert.deepEqual(P.maRejections(bars, { period: 20 }), []);
+});
