@@ -7,6 +7,7 @@ import {
 import { INDICATORS, BY_ID, defaults } from "@qt/core/indicators";
 import { createClient } from "@/lib/supabase/client";
 import { PanelToggle } from "@/components/panel-toggle";
+import { DOCK_LABELS, PANE_PCTS, SCREEN_DEFAULT, saveScreen, useLandscape, useScreenLayout, type ScreenLayout } from "@/lib/screen-layout";
 import { PatternAlertsButton } from "./pattern-alerts";
 import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief } from "./market-brief";
@@ -186,73 +187,137 @@ function ZoneStyleControls({ value, onChange }: { value: ZoneStyle; onChange: (z
   );
 }
 /**
- * The hidden-divergence scalp on the chart: the latest trade's numbers (entry, SL, TP1-3) in the lower left, and the
- * trades of today (local date) in the upper right. Each can be folded.
+ * The hidden-divergence scalp's two panels: the latest trade's numbers (entry, SL, TP1-3) and the trades of today
+ * (local date). Each folds. `floating` lays it over the chart (the card lower left, the day list upper right);
+ * otherwise it is a plain block for the panel column / row (see the screen layout menu).
  */
-function ScalpPanels({ trades, digits }: { trades: ScalpTrade[]; digits: number }) {
-  const [open, setOpen] = useState({ card: true, day: true });
+function ScalpCard({ trades, digits, floating }: { trades: ScalpTrade[]; digits: number; floating: boolean }) {
+  const [open, setOpen] = useState(true);
   const t = trades[trades.length - 1];
+  const pts = (a: number, b: number) => fmt(Math.abs(a - b), digits);
+  const live = t.status === "open" || t.status === "pending";
+  const SRC = { level: "key level", swing: t.dir > 0 ? "đỉnh cũ" : "đáy cũ", R: "theo R" } as const;
+  return (
+    <div className={`${PANEL_BOX} ${floating ? "absolute left-2 top-[46%] z-10 w-80" : "w-full"}`}>
+      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
+        <span className={`font-medium ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲" : "▼"} {t.name}</span>
+        <span className={live ? "text-accent" : "text-muted"}>{live ? SCALP_STATUS[t.status] : fmtR(t.r)} {open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="grid gap-0.5 border-t border-border px-2 py-1.5 font-mono">
+          <div className="flex justify-between"><span className="text-muted">Tín hiệu</span><span>{new Date(t.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</span></div>
+          <div className="flex justify-between"><span className="text-muted">Vào ({t.entryType === "limit" ? "lệnh chờ" : "giá đóng nến"})</span><span>{fmt(t.entry, digits)}</span></div>
+          <div className="flex justify-between text-down"><span>SL</span><span>{fmt(t.sl, digits)} <span className="text-muted">−{pts(t.sl, t.entry)}</span></span></div>
+          {t.tps.map((p, k) => (
+            <div key={k} className="flex justify-between gap-2 text-up" title={`Mục tiêu từ ${SRC[t.tpSource[k]]}`}>
+              <span>TP{k + 1}{k < t.hits ? " ✓" : ""} <span className="text-muted">{SRC[t.tpSource[k]]}</span></span>
+              <span>{fmt(p, digits)} <span className="text-muted">+{pts(p, t.entry)} · {(Math.abs(p - t.entry) / t.risk).toFixed(1)}R</span></span>
+            </div>
+          ))}
+          <div className="mt-0.5 flex justify-between text-muted"><span>Volume {t.volRatio.toFixed(1)}× · ATR {fmt(t.atr, digits)}</span><span>RSI {t.r1.toFixed(0)}→{t.r2.toFixed(0)}</span></div>
+          {!live && <div className="text-muted">{SCALP_STATUS[t.status]}</div>}
+          <div className="whitespace-normal font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
+        </div>
+      )}
+    </div>
+  );
+}
+function ScalpDay({ trades, digits, floating }: { trades: ScalpTrade[]; digits: number; floating: boolean }) {
+  const [open, setOpen] = useState(true);
   const today = new Date().toDateString();
   const day = trades.filter((x) => new Date(x.time * 1000).toDateString() === today).reverse();
   const st = scalpStats(day);
-  const pts = (a: number, b: number) => fmt(Math.abs(a - b), digits);
-  const R = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}R`);
   const hhmm = (s: number) => new Date(s * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
-  const live = t.status === "open" || t.status === "pending";
-  const side = t.dir > 0 ? "text-up" : "text-down";
-  const SRC = { level: "key level", swing: t.dir > 0 ? "đỉnh cũ" : "đáy cũ", R: "theo R" } as const;
-  const box = "pointer-events-auto rounded-md border border-border bg-panel/90 text-[11px] shadow-lg backdrop-blur-sm";
   return (
-    <>
-      <div className={`absolute left-2 top-[46%] z-10 w-80 whitespace-nowrap ${box}`}>
-        <button onClick={() => setOpen((o) => ({ ...o, card: !o.card }))} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
-          <span className={`font-medium ${side}`}>{t.dir > 0 ? "▲" : "▼"} {t.name}</span>
-          <span className={live ? "text-accent" : "text-muted"}>{live ? SCALP_STATUS[t.status] : `${R(t.r)}`} {open.card ? "▾" : "▸"}</span>
-        </button>
-        {open.card && (
-          <div className="grid gap-0.5 border-t border-border px-2 py-1.5 font-mono">
-            <div className="flex justify-between"><span className="text-muted">Tín hiệu</span><span>{new Date(t.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</span></div>
-            <div className="flex justify-between"><span className="text-muted">Vào ({t.entryType === "limit" ? "lệnh chờ" : "giá đóng nến"})</span><span>{fmt(t.entry, digits)}</span></div>
-            <div className="flex justify-between text-down"><span>SL</span><span>{fmt(t.sl, digits)} <span className="text-muted">−{pts(t.sl, t.entry)}</span></span></div>
-            {t.tps.map((p, k) => (
-              <div key={k} className="flex justify-between text-up" title={`Mục tiêu từ ${SRC[t.tpSource[k]]}`}>
-                <span>TP{k + 1}{k < t.hits ? " ✓" : ""} <span className="text-muted">{SRC[t.tpSource[k]]}</span></span>
-                <span>{fmt(p, digits)} <span className="text-muted">+{pts(p, t.entry)} · {(Math.abs(p - t.entry) / t.risk).toFixed(1)}R</span></span>
-              </div>
-            ))}
-            <div className="mt-0.5 flex justify-between text-muted"><span>Volume {t.volRatio.toFixed(1)}× · ATR {fmt(t.atr, digits)}</span><span>RSI {t.r1.toFixed(0)}→{t.r2.toFixed(0)}</span></div>
-            {!live && <div className="text-muted">{SCALP_STATUS[t.status]}</div>}
-            <div className="font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
+    <div className={`${PANEL_BOX} ${floating ? "absolute right-[72px] top-2 z-10 w-72" : "w-full"}`}>
+      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
+        <span className="font-medium">Lệnh scalp hôm nay ({day.length})</span>
+        <span className={st.totalR > 0 ? "text-up" : st.totalR < 0 ? "text-down" : "text-muted"}>{fmtR(st.closed ? st.totalR : null)} {open ? "▾" : "▸"}</span>
+      </button>
+      {open && (
+        <div className="max-h-48 overflow-y-auto border-t border-border px-2 py-1">
+          {day.length === 0 ? <p className="py-1 text-muted">Chưa có lệnh nào hôm nay.</p> : (
+            <table className="w-full font-mono">
+              <tbody>
+                {day.map((x) => (
+                  <tr key={x.time} title={`${x.reasons.join("\n")}\n${SCALP_STATUS[x.status]}`}>
+                    <td className="pr-1 text-muted">{hhmm(x.time)}</td>
+                    <td className={`pr-1 ${x.dir > 0 ? "text-up" : "text-down"}`}>{x.dir > 0 ? "Mua" : "Bán"}</td>
+                    <td className="pr-1">{fmt(x.entry, digits)}</td>
+                    <td className="pr-1 text-muted">{x.status === "open" || x.status === "pending" ? "đang chạy" : x.status.toUpperCase()}</td>
+                    <td className={`text-right ${(x.r ?? 0) > 0 ? "text-up" : (x.r ?? 0) < 0 ? "text-down" : "text-muted"}`}>{fmtR(x.r)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {st.closed > 0 && <p className="mt-1 border-t border-border pt-1 text-muted">Thắng {st.wins} · Thua {st.losses} · TB {fmtR(st.avgR)}</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+const PANEL_BOX = "pointer-events-auto whitespace-nowrap rounded-md border border-border bg-panel/90 text-[11px] shadow-lg backdrop-blur-sm";
+const fmtR = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}R`);
+
+/**
+ * Screen layout: where the app menu, the watchlist column and the chart's own panels go, the panels' order, and
+ * the indicator panes' height. Saved in this browser (lib/screen-layout.ts).
+ */
+function ScreenLayoutMenu({ onClose }: { onClose: () => void }) {
+  const s = useScreenLayout();
+  const landscape = useLandscape();
+  const set = (p: Partial<ScreenLayout>) => saveScreen({ ...s, ...p });
+  const seg = <K extends "menu" | "watch" | "dock" | "dockSide">(k: K, opts: [ScreenLayout[K], string][]) => (
+    <span className="flex flex-wrap rounded border border-border">
+      {opts.map(([v, label]) => (
+        <button key={v} onClick={() => set({ [k]: v } as Partial<ScreenLayout>)}
+          className={`px-1.5 py-0.5 ${s[k] === v ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>{label}</button>
+      ))}
+    </span>
+  );
+  const move = (k: number, d: number) => {
+    const panels = [...s.panels];
+    const j = k + d;
+    if (j < 0 || j >= panels.length) return;
+    [panels[k], panels[j]] = [panels[j], panels[k]];
+    set({ panels });
+  };
+  const row = "grid grid-cols-[6.5rem_1fr] items-center gap-2";
+  return (
+    <div className="absolute right-0 z-30 mt-1 grid w-[22rem] max-w-[92vw] gap-2 rounded-md border border-border bg-panel p-2.5 text-xs shadow-xl">
+      <span className="text-foreground">Bố cục màn hình</span>
+      <div className={row}><span className="text-muted">Menu</span>{seg("menu", [["left", "Trái"], ["right", "Phải"], ["top", "Trên cùng"]])}</div>
+      <div className={row}><span className="text-muted">Watchlist & nhận định</span>{seg("watch", [["right", "Phải"], ["left", "Trái"], ["bottom", "Dưới chart"]])}</div>
+      <div className={row} title="Tự động: màn hình ngang thì xếp các panel thành cột dọc bên cạnh chart, màn hình dọc thì xếp thành hàng dưới chart, để chart không bị che">
+        <span className="text-muted">Panel của chart</span>{seg("dock", [["auto", "Tự động"], ["side", "Cột bên cạnh"], ["below", "Dưới chart"], ["float", "Nổi trên chart"]])}</div>
+      {s.dock !== "below" && s.dock !== "float" && (
+        <div className={row}><span className="text-muted">Cột panel ở</span>{seg("dockSide", [["left", "Bên trái chart"], ["right", "Bên phải chart"]])}</div>
+      )}
+      <p className="text-muted">Hiện tại: màn hình {landscape ? "ngang" : "dọc"} →{" "}
+        {s.dock === "float" ? "panel nổi trên chart" : s.dock === "below" || (s.dock === "auto" && !landscape) ? "panel xếp dưới chart" : `panel thành cột ${s.dockSide === "left" ? "trái" : "phải"}`}.</p>
+      <div className="grid gap-1">
+        <span className="text-muted">Thứ tự panel (trên xuống / trái sang phải)</span>
+        {s.panels.map((p, k) => (
+          <div key={p.id} className="flex items-center gap-2 rounded border border-border px-2 py-1">
+            <input type="checkbox" checked={p.show} onChange={(e) => set({ panels: s.panels.map((q) => (q.id === p.id ? { ...q, show: e.target.checked } : q)) })} />
+            <span className="flex-1">{DOCK_LABELS[p.id]}</span>
+            <button onClick={() => move(k, -1)} disabled={k === 0} className="px-1 text-muted hover:text-foreground disabled:opacity-30" aria-label="Lên">↑</button>
+            <button onClick={() => move(k, 1)} disabled={k === s.panels.length - 1} className="px-1 text-muted hover:text-foreground disabled:opacity-30" aria-label="Xuống">↓</button>
           </div>
-        )}
+        ))}
       </div>
-      <div className={`absolute right-[72px] top-2 z-10 w-72 whitespace-nowrap ${box}`}>
-        <button onClick={() => setOpen((o) => ({ ...o, day: !o.day }))} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
-          <span className="font-medium">Lệnh scalp hôm nay ({day.length})</span>
-          <span className={st.totalR > 0 ? "text-up" : st.totalR < 0 ? "text-down" : "text-muted"}>{R(st.closed ? st.totalR : null)} {open.day ? "▾" : "▸"}</span>
-        </button>
-        {open.day && (
-          <div className="max-h-48 overflow-y-auto border-t border-border px-2 py-1">
-            {day.length === 0 ? <p className="py-1 text-muted">Chưa có lệnh nào hôm nay.</p> : (
-              <table className="w-full font-mono">
-                <tbody>
-                  {day.map((x) => (
-                    <tr key={x.time} title={`${x.reasons.join("\n")}\n${SCALP_STATUS[x.status]}`}>
-                      <td className="pr-1 text-muted">{hhmm(x.time)}</td>
-                      <td className={`pr-1 ${x.dir > 0 ? "text-up" : "text-down"}`}>{x.dir > 0 ? "Mua" : "Bán"}</td>
-                      <td className="pr-1">{fmt(x.entry, digits)}</td>
-                      <td className="pr-1 text-muted">{x.status === "open" || x.status === "pending" ? "đang chạy" : x.status.toUpperCase()}</td>
-                      <td className={`text-right ${(x.r ?? 0) > 0 ? "text-up" : (x.r ?? 0) < 0 ? "text-down" : "text-muted"}`}>{R(x.r)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-            {st.closed > 0 && <p className="mt-1 border-t border-border pt-1 text-muted">Thắng {st.wins} · Thua {st.losses} · TB {R(st.avgR)}</p>}
-          </div>
-        )}
+      <label className={row} title="Chiều cao mỗi vùng chỉ báo riêng (RSI, MACD…) theo % chiều cao biểu đồ. 'Theo kéo tay' giữ nguyên chiều cao bạn kéo đường ngăn cách">
+        <span className="text-muted">Chiều cao RSI / chỉ báo</span>
+        <select value={s.panePct} onChange={(e) => set({ panePct: Number(e.target.value) })}>
+          {PANE_PCTS.map((n) => <option key={n} value={n}>{n ? `${n}% biểu đồ` : "Theo kéo tay"}</option>)}
+        </select>
+      </label>
+      <div className="flex justify-between">
+        <button onClick={() => saveScreen(SCREEN_DEFAULT)} className="text-muted hover:text-foreground">↺ Mặc định</button>
+        <button onClick={onClose} className="rounded bg-accent px-2 py-1 text-white">Xong</button>
       </div>
-    </>
+    </div>
   );
 }
 const LAYER_DASHES: { v: LayerDash; label: string }[] = [
@@ -547,6 +612,9 @@ function SideChart({ split, onChange, onClose, onSwap, view, indicators, usdFact
 }
 
 export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedIn: boolean }) {
+  const [layoutMenu, setLayoutMenu] = useState(false);
+  const screen = useScreenLayout();
+  const landscape = useLandscape();
   const [symbol, setSymbol] = useState(initial.layout.symbol);
   const [tf, setTf] = useState(initial.layout.tf);
   const [indicators, setIndicators] = useState<ActiveIndicator[]>(initial.layout.indicators);
@@ -1110,10 +1178,24 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     if (!first && typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(`${symbol} · ${text}`);
   }, [liveKey, liveWedge, symbol, info.digits]);
 
+  // the chart's own panels (scalp card, today's trades): a column beside the chart on a landscape screen, a row under
+  // it on a portrait one, or over the chart, as the screen layout says; in the order picked there
+  const dockMode: "side" | "below" | "float" = screen.dock === "auto" ? (landscape ? "side" : "below") : screen.dock;
+  const dockItems = auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0
+    ? screen.panels.filter((p) => p.show).map((p) => p.id === "scalpCard"
+      ? <ScalpCard key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />
+      : <ScalpDay key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />)
+    : [];
+  const dockPanels = !dockItems.length ? null
+    : dockMode === "float" ? <>{dockItems}</>
+    : dockMode === "side"
+      ? <div className={`flex w-80 shrink-0 flex-col gap-2 overflow-y-auto border-border bg-background p-2 lg:max-h-[calc(100vh-9rem)] ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>{dockItems}</div>
+      : <div className="grid gap-2 border-t border-border p-2 sm:grid-cols-2">{dockItems}</div>;
+
   return (
-    <div className="-m-4 flex min-h-[calc(100vh-7rem)] flex-col lg:-m-6 lg:flex-row">
+    <div className="-m-4 flex min-h-[calc(100vh-7rem)] flex-col lg:-m-6 lg:flex-row wlpos-bottom:lg:flex-col">
       {/* Watchlist: on the right on wide screens (on top on phones); collapses to a thin strip */}
-      <aside className="order-first border-b border-border bg-panel lg:order-last lg:max-h-[calc(100vh-4rem)] lg:w-64 lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-l wl-collapsed:lg:w-10">
+      <aside className="order-first border-b border-border bg-panel lg:order-last lg:max-h-[calc(100vh-4rem)] lg:w-64 lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-l wl-collapsed:lg:w-10 wlpos-left:lg:order-first wlpos-left:lg:border-l-0 wlpos-left:lg:border-r wlpos-bottom:lg:w-full! wlpos-bottom:lg:max-h-[40vh] wlpos-bottom:lg:border-l-0 wlpos-bottom:lg:border-t">
         <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted wl-collapsed:lg:justify-center wl-collapsed:lg:px-0">
           <PanelToggle panel="wl" title="Thu gọn / mở rộng watchlist"
             className="rounded px-2 py-1 text-sm leading-none hover:bg-panel-2 hover:text-foreground">
@@ -1327,6 +1409,12 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             <button onClick={() => setTplMenu((m) => !m)} title="Lưu thiết lập hiện tại thành mẫu, hoặc áp dụng mẫu đã lưu"
               className="rounded-md border border-border px-2 py-1 text-xs text-muted hover:bg-panel-2 hover:text-foreground">📑 Mẫu{templates.length ? ` (${templates.length})` : ""}</button>
             {tplMenu && <TemplateMenu templates={templates} signedIn={signedIn} onSave={saveTemplate} onApply={applyTemplate} onDelete={(t) => void deleteTemplate(t)} onClose={() => setTplMenu(false)} />}
+          </div>
+          <div className="relative">
+            <button onClick={() => setLayoutMenu((m) => !m)} aria-expanded={layoutMenu}
+              title="Sắp xếp màn hình: vị trí menu, watchlist, các panel của chart (cột bên cạnh khi màn hình ngang) và chiều cao RSI"
+              className={`rounded-md border px-2 py-1 text-xs hover:bg-panel-2 ${layoutMenu ? "border-accent/50 text-accent" : "border-border text-muted hover:text-foreground"}`}>▦ Bố cục</button>
+            {layoutMenu && <ScreenLayoutMenu onClose={() => setLayoutMenu(false)} />}
           </div>
           <button onClick={() => (split ? setSplit(null) : openSplit())} aria-pressed={!!split}
             title={split ? "Đóng biểu đồ thứ hai" : "Mở thêm một biểu đồ của mã khác bên cạnh"}
@@ -1610,14 +1698,15 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           </div>
         )}
 
-        <div className="flex flex-col lg:min-h-0 lg:flex-1 lg:flex-row">
-        <div className="relative h-[65vh] min-h-[420px] lg:h-auto lg:min-w-0 lg:flex-1">
+        <div className={`flex lg:min-h-0 lg:flex-1 ${dockMode === "side" ? "flex-row" : "flex-col lg:flex-row"}`}>
+        {dockMode === "side" && screen.dockSide === "left" && dockPanels}
+        <div className="relative h-[65vh] min-h-[420px] min-w-0 flex-1 lg:h-auto">
           <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={indHidden ? NO_INDICATORS : indicators}
             chartType={view.type} scaleMode={view.scale} magnet={view.magnet} style={view.style}
-            hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={allLines} patternText={!textHidden}
+            hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={allLines} patternText={!textHidden} panePct={screen.panePct}
             tool={tool} onAddLine={addLine} onAddShape={addShape} onSelect={setSelected} onChangeShape={changeShape} viewKey={key}
             live={live} liveKey={streamKey} htf={htf} />
-          {auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0 && <ScalpPanels trades={found.scalp} digits={info.digits} />}
+          {dockMode === "float" && dockPanels}
           {loading && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm text-muted">Đang tải {symbol}…</div>}
           {!loading && data?.error && (
             <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-down">{data.error}</div>
@@ -1627,7 +1716,9 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           <SideChart split={split} onChange={setSplit} onClose={() => setSplit(null)} onSwap={swapSplit}
             view={view} indicators={indHidden ? NO_INDICATORS : indicators} usdFactors={usdFactors} drawings={drawings[split.symbol]} />
         )}
+        {dockMode === "side" && screen.dockSide === "right" && dockPanels}
         </div>
+        {dockMode === "below" && dockPanels}
 
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border px-3 py-1.5 text-xs text-muted">
           <span className="flex gap-0.5" role="group" aria-label="Khoảng thời gian hiển thị">
