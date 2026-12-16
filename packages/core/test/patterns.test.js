@@ -230,7 +230,7 @@ test('micro wedge on BTCUSDT 15m: rising wedge (top rising slower than a curving
   assert.ok(Math.abs(broken.entry - 67041) < 1);
 });
 
-test('rejection at a slow EMA: rally into it from below, wick through, thrown back', () => {
+test('evening star at a slow EMA: rally into it from below, a star poking through, a bearish candle back under', () => {
   // 60 bars falling 0.5 a bar (the EMA20 lags about 5 above), a 3-bar rally, a spike through the EMA that closes
   // back under it, then a drop
   const bars = [];
@@ -242,7 +242,12 @@ test('rejection at a slow EMA: rally into it from below, wick through, thrown ba
   const [r] = P.maRejections(bars, { period: 20 });
   assert.ok(r, 'found');
   assert.equal(r.kind, 'maRejectBear');
-  assert.equal(r.i, 63);
+  assert.equal(r.variant, 'star');
+  assert.equal(r.name, 'Sao Hôm tại EMA');
+  assert.equal(r.i, 64);                                   // confirmed on the close of the third candle
+  assert.equal(r.zone.start, bars[62].time);               // the zone is exactly the three candles
+  assert.equal(r.zone.end, bars[64].time);
+  assert.equal(r.zone.high, bars[63].high);
   assert.equal(r.stage, 'confirmed');
   assert.ok(r.reasons.includes('Râu trên dài'), r.reasons.join());
   assert.ok(r.reasons.some((s) => s.startsWith('Xuyên')), r.reasons.join());
@@ -251,10 +256,30 @@ test('rejection at a slow EMA: rally into it from below, wick through, thrown ba
   const flip = bars.map((b) => ({ ...b, open: 200 - b.open, close: 200 - b.close, high: 200 - b.low, low: 200 - b.high }));
   const [u] = P.maRejections(flip, { period: 20 });
   assert.equal(u.kind, 'maRejectBull');
+  assert.equal(u.name, 'Sao Mai tại EMA');
   assert.equal(u.bias, 1);
   assert.equal(u.stage, 'confirmed');
   assert.ok(u.reasons.includes('Râu dưới dài'), u.reasons.join());
   assert.ok(u.stop < u.peak && u.target > u.entry);
+});
+
+test('bearish engulfing at a slow EMA: a bullish candle into it, then a bearish one closing under its open', () => {
+  const bars = [];
+  let c = 130;
+  for (let i = 0; i < 60; i++) { const o = c; c -= 0.5; bars.push(bar(i, o, o + 0.2, c - 0.2, c)); }
+  for (const d of [1.5, 1.5]) { const o = c; c += d; bars.push(bar(bars.length, o, c + 0.2, o - 0.2, c)); }
+  { const o = c; c += 2.5; bars.push(bar(bars.length, o, c + 1.5, o - 0.2, c)); }          // bullish, wick through the EMA
+  { const o = c; c -= 4; bars.push(bar(bars.length, o, o + 0.3, c - 0.2, c)); }            // bearish, under the bullish open
+  const [r] = P.maRejections(bars, { period: 20 });
+  assert.ok(r, 'found');
+  assert.equal(r.variant, 'engulfing');
+  assert.equal(r.name, 'Nhấn chìm giảm tại EMA');
+  assert.equal(r.i, 63);
+  assert.equal(r.zone.start, bars[62].time);
+  assert.equal(r.entry, bars[63].close);
+  // a bearish candle that stays above the bullish open is no engulfing
+  const weak = bars.map((b, k) => (k === 63 ? { ...b, close: bars[62].open + 1, low: bars[62].open + 0.8 } : b));
+  assert.equal(P.maRejections(weak, { period: 20 }).filter((x) => x.i === 63).length, 0);
 });
 
 test('no rejection reading while price just trends along under the EMA', () => {
@@ -279,7 +304,7 @@ test('upthrust carries the confluence checklist; trendOnly keeps only readings w
   const bars = upthrustBars();
   const down = bars.map(() => 'down'), up = bars.map(() => 'up');
   const [r] = P.maRejections(bars, { period: 20, main: down });
-  assert.equal(r.name, 'Upthrust tại EMA');
+  assert.equal(r.name, 'Sao Hôm tại EMA');
   assert.deepEqual(r.checks.map((c) => c.id), ['trend', 'hiddenDiv', 'ema200', 'volume']);
   assert.equal(r.checks[0].ok, true);
   assert.equal(r.withTrend, true);

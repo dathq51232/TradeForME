@@ -14,9 +14,10 @@ import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-
 import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
 import { PriceChart, type ActiveIndicator, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
-import { CHART_TEMPLATES, WAVE_COLORS, layerStyleOf, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
+import { CHART_TEMPLATES, WAVE_COLORS, layerStyleOf, zoneStyleOf, type ZoneStyle, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
 import { elliottWaves } from "@qt/core/elliott";
-import { candlestickPatterns, chartPatterns, closeLevels, confluenceChecklist, maRejections, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
+import { hiddenDivScalp, scalpStats, SCALP_STATUS, type ScalpTrade } from "@qt/core/scalp";
+import { candlestickPatterns, chartPatterns, closeLevels, confluenceChecklist, mainTrend, maRejections, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
 import type { TradesResponse } from "@/app/api/trades/route";
 import type { CalendarEvent } from "@/app/api/calendar/route";
 
@@ -26,7 +27,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -75,10 +76,11 @@ const CANDLE_PRESETS = [
   { label: "Xanh dương / Cam", up: "#4f8cff", down: "#f5a142" },
   { label: "Xám / Đen", up: "#9aa4b2", down: "#000000" },
 ];
-const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
+const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "scalpTrend" | "scalpRight" | "scalpPanels" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
   { key: "chart", label: "Mô hình giá", hint: "Tam giác tăng/giảm/cân, tam giác mở rộng (tam giác ngược), nêm, hai đỉnh/hai đáy, vai đầu vai" },
   { key: "wedges", label: "Nêm nhỏ tiếp diễn (báo sớm)", hint: "Sau một nhịp mạnh, giá hồi trong nêm hẹp dần; chấm điểm 0–100 (key level/EMA21, khối lượng, biên độ, RSI) và báo Sẵn sàng trước khi phá" },
-  { key: "rejects", label: "Upthrust / Spring tại EMA + checklist hợp lưu", hint: "Upthrust: giá dưới EMA chậm hồi lên chạm/xuyên EMA rồi bị đạp xuống (râu trên dài, bẫy tăng, nến đảo chiều). Spring ngược lại. Phủ nền mờ vùng mẫu, chấm điểm 0–100 và checklist 4 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200, volume tăng đột biến" },
+  { key: "rejects", label: "Nến đảo chiều tại EMA (Nhấn chìm / Sao Hôm – Sao Mai) + checklist hợp lưu", hint: "Bán: giá hồi lên chạm/xuyên EMA chậm rồi 1) Nhấn chìm giảm: nến tăng, tiếp theo nến giảm thân dài đóng dưới giá mở nến tăng; hoặc 2) Sao Hôm: nến tăng, nến thân nhỏ râu trên dài, rồi nến giảm thân dài đóng dưới nửa thân nến tăng. Mua ngược lại (Nhấn chìm tăng, Sao Mai). Phủ nền đúng các nến của mô hình, chấm điểm 0–100 và checklist 4 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200, volume tăng đột biến" },
+  { key: "scalp", label: "Scalp phân kỳ ẩn / hội tụ ẩn (RSI)", hint: "Khi RSI cho phân kỳ ẩn (giá đỉnh thấp hơn, RSI đỉnh cao hơn: bán) hoặc hội tụ ẩn (giá đáy cao hơn, RSI đáy thấp hơn: mua), kẻ đường dọc ngay điểm kết thúc, tính Vào / SL theo biên độ (ATR, nới rộng khi volume tăng đột biến, khi đó chờ giá hồi bằng lệnh chờ) và TP1/2/3 theo key level, đỉnh/đáy cũ trên chart (thiếu thì 1R/2R/3R). Mỗi lệnh được theo dõi tiếp: chốt 1/3 ở mỗi TP, dời SL về hoà sau TP1. Bảng thông số ở góc trái, lịch sử lệnh trong ngày ở góc phải" },
   { key: "candles", label: "Mô hình nến", hint: "Búa, sao băng, nhấn chìm, harami, sao mai/sao hôm, ba chàng lính/ba con quạ, nhíp, marubozu…" },
   { key: "levels", label: "Key level theo giá đóng cửa", hint: "Vùng giá nến hay đóng cửa và đảo chiều; nét đậm hơn = mạnh hơn" },
   { key: "periods", label: "Giá đóng cửa ngày/tuần/tháng trước", hint: "Theo lịch UTC" },
@@ -103,6 +105,7 @@ function LayerStyleControls({ k, value, onChange }: { k: LayerKey; value: LayerS
           <input type="range" min={-50} max={200} step={10} value={Math.round(value.extend * 100)} onChange={(e) => onChange({ ...value, extend: Number(e.target.value) / 100 })} />
           <span className="text-right font-mono">{value.extend > 0 ? "+" : ""}{Math.round(value.extend * 100)}%</span></label>
       )}
+      {k === "rejects" && <ZoneStyleControls value={zoneStyleOf(value)} onChange={(z) => onChange({ ...value, zone: z })} />}
       {k === "elliott" && (
         <label className="flex cursor-pointer items-center gap-2">
           <input type="checkbox" checked={value.path} onChange={(e) => onChange({ ...value, path: e.target.checked })} />
@@ -129,6 +132,127 @@ function LayerStyleControls({ k, value, onChange }: { k: LayerKey; value: LayerS
         <span /></label>
       <button onClick={() => onChange(layerStyleOf(k))} className="justify-self-start text-muted hover:text-foreground">↺ Mặc định</button>
     </div>
+  );
+}
+/** How each reversal pattern is marked: colours per side, fill or outline, box or full column, padding, reach to the
+ * right, label text and place, arrow, entry/SL/TP lines, and whether patterns already stopped out stay visible. */
+function ZoneStyleControls({ value, onChange }: { value: ZoneStyle; onChange: (z: ZoneStyle) => void }) {
+  const row = "grid grid-cols-[4.5rem_1fr_2.5rem] items-center gap-2";
+  const set = (p: Partial<ZoneStyle>) => onChange({ ...value, ...p });
+  const color = (k: "sellColor" | "buyColor", label: string, def: string) => (
+    <div className={row}><span className="text-muted">{label}</span>
+      <label className="flex cursor-pointer items-center gap-1.5">
+        <input type="checkbox" checked={!!value[k]} onChange={(e) => set({ [k]: e.target.checked ? def : "" })} />
+        <span>{value[k] ? "Màu riêng" : "Theo nến"}</span>
+      </label>
+      {value[k] ? <input type="color" value={value[k]} onChange={(e) => set({ [k]: e.target.value })} aria-label={`Màu ${label}`} className="h-6 w-full cursor-pointer rounded border border-border bg-transparent p-0" /> : <span />}
+    </div>
+  );
+  const check = (k: "fill" | "arrow" | "levels" | "showFailed", label: string, title?: string) => (
+    <label className="flex cursor-pointer items-center gap-2" title={title}>
+      <input type="checkbox" checked={value[k]} onChange={(e) => set({ [k]: e.target.checked })} /><span>{label}</span>
+    </label>
+  );
+  return (
+    <div className="grid gap-1 border-t border-border pt-1.5">
+      <span className="text-[11px] uppercase tracking-wide text-muted">Đánh dấu mô hình</span>
+      {color("sellColor", "Màu bán", "#f45b69")}
+      {color("buyColor", "Màu mua", "#00c087")}
+      <label className={row}><span className="text-muted">Dạng vùng</span>
+        <select value={value.shape} onChange={(e) => set({ shape: e.target.value as ZoneStyle["shape"] })}>
+          <option value="box">Hộp ôm nến</option><option value="column">Cột cả chiều cao</option>
+        </select><span /></label>
+      <label className={row} title="Khoảng chừa quanh các nến của mô hình"><span className="text-muted">Lề</span>
+        <input type="range" min={0} max={16} step={1} value={value.pad} onChange={(e) => set({ pad: Number(e.target.value) })} />
+        <span className="text-right font-mono">{value.pad}px</span></label>
+      <label className={row} title="Kéo vùng sang phải thêm bấy nhiêu nến"><span className="text-muted">Kéo dài</span>
+        <input type="range" min={0} max={50} step={1} value={value.extendBars} onChange={(e) => set({ extendBars: Number(e.target.value) })} />
+        <span className="text-right font-mono">+{value.extendBars}</span></label>
+      <label className={row}><span className="text-muted">Nhãn</span>
+        <select value={value.label} onChange={(e) => set({ label: e.target.value as ZoneStyle["label"] })}>
+          <option value="full">Đầy đủ (tên · EMA · hợp lưu)</option><option value="short">Chỉ tên mô hình</option><option value="none">Ẩn nhãn</option>
+        </select><span /></label>
+      {value.label !== "none" && (
+        <label className={row}><span className="text-muted">Vị trí nhãn</span>
+          <select value={value.labelPos} onChange={(e) => set({ labelPos: e.target.value as ZoneStyle["labelPos"] })}>
+            <option value="outside">Ngoài vùng (trên bán / dưới mua)</option><option value="inside">Trong góc vùng</option>
+          </select><span /></label>
+      )}
+      {check("fill", "Tô nền vùng (bỏ chọn: chỉ viền)")}
+      {check("arrow", "Mũi tên tại nến đảo chiều")}
+      {check("levels", "Đường Vào / SL / TP 2R", "Vào lệnh ở giá đóng nến đảo chiều, SL ngay ngoài đỉnh/đáy mô hình, TP = 2R")}
+      {check("showFailed", "Hiện cả mô hình đã chạm SL (mờ)")}
+    </div>
+  );
+}
+/**
+ * The hidden-divergence scalp on the chart: the latest trade's numbers (entry, SL, TP1-3) in the lower left, and the
+ * trades of today (local date) in the upper right. Each can be folded.
+ */
+function ScalpPanels({ trades, digits }: { trades: ScalpTrade[]; digits: number }) {
+  const [open, setOpen] = useState({ card: true, day: true });
+  const t = trades[trades.length - 1];
+  const today = new Date().toDateString();
+  const day = trades.filter((x) => new Date(x.time * 1000).toDateString() === today).reverse();
+  const st = scalpStats(day);
+  const pts = (a: number, b: number) => fmt(Math.abs(a - b), digits);
+  const R = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}R`);
+  const hhmm = (s: number) => new Date(s * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  const live = t.status === "open" || t.status === "pending";
+  const side = t.dir > 0 ? "text-up" : "text-down";
+  const SRC = { level: "key level", swing: t.dir > 0 ? "đỉnh cũ" : "đáy cũ", R: "theo R" } as const;
+  const box = "pointer-events-auto rounded-md border border-border bg-panel/90 text-[11px] shadow-lg backdrop-blur-sm";
+  return (
+    <>
+      <div className={`absolute left-2 top-[46%] z-10 w-80 whitespace-nowrap ${box}`}>
+        <button onClick={() => setOpen((o) => ({ ...o, card: !o.card }))} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
+          <span className={`font-medium ${side}`}>{t.dir > 0 ? "▲" : "▼"} {t.name}</span>
+          <span className={live ? "text-accent" : "text-muted"}>{live ? SCALP_STATUS[t.status] : `${R(t.r)}`} {open.card ? "▾" : "▸"}</span>
+        </button>
+        {open.card && (
+          <div className="grid gap-0.5 border-t border-border px-2 py-1.5 font-mono">
+            <div className="flex justify-between"><span className="text-muted">Tín hiệu</span><span>{new Date(t.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</span></div>
+            <div className="flex justify-between"><span className="text-muted">Vào ({t.entryType === "limit" ? "lệnh chờ" : "giá đóng nến"})</span><span>{fmt(t.entry, digits)}</span></div>
+            <div className="flex justify-between text-down"><span>SL</span><span>{fmt(t.sl, digits)} <span className="text-muted">−{pts(t.sl, t.entry)}</span></span></div>
+            {t.tps.map((p, k) => (
+              <div key={k} className="flex justify-between text-up" title={`Mục tiêu từ ${SRC[t.tpSource[k]]}`}>
+                <span>TP{k + 1}{k < t.hits ? " ✓" : ""} <span className="text-muted">{SRC[t.tpSource[k]]}</span></span>
+                <span>{fmt(p, digits)} <span className="text-muted">+{pts(p, t.entry)} · {(Math.abs(p - t.entry) / t.risk).toFixed(1)}R</span></span>
+              </div>
+            ))}
+            <div className="mt-0.5 flex justify-between text-muted"><span>Volume {t.volRatio.toFixed(1)}× · ATR {fmt(t.atr, digits)}</span><span>RSI {t.r1.toFixed(0)}→{t.r2.toFixed(0)}</span></div>
+            {!live && <div className="text-muted">{SCALP_STATUS[t.status]}</div>}
+            <div className="font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
+          </div>
+        )}
+      </div>
+      <div className={`absolute right-[72px] top-2 z-10 w-72 whitespace-nowrap ${box}`}>
+        <button onClick={() => setOpen((o) => ({ ...o, day: !o.day }))} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
+          <span className="font-medium">Lệnh scalp hôm nay ({day.length})</span>
+          <span className={st.totalR > 0 ? "text-up" : st.totalR < 0 ? "text-down" : "text-muted"}>{R(st.closed ? st.totalR : null)} {open.day ? "▾" : "▸"}</span>
+        </button>
+        {open.day && (
+          <div className="max-h-48 overflow-y-auto border-t border-border px-2 py-1">
+            {day.length === 0 ? <p className="py-1 text-muted">Chưa có lệnh nào hôm nay.</p> : (
+              <table className="w-full font-mono">
+                <tbody>
+                  {day.map((x) => (
+                    <tr key={x.time} title={`${x.reasons.join("\n")}\n${SCALP_STATUS[x.status]}`}>
+                      <td className="pr-1 text-muted">{hhmm(x.time)}</td>
+                      <td className={`pr-1 ${x.dir > 0 ? "text-up" : "text-down"}`}>{x.dir > 0 ? "Mua" : "Bán"}</td>
+                      <td className="pr-1">{fmt(x.entry, digits)}</td>
+                      <td className="pr-1 text-muted">{x.status === "open" || x.status === "pending" ? "đang chạy" : x.status.toUpperCase()}</td>
+                      <td className={`text-right ${(x.r ?? 0) > 0 ? "text-up" : (x.r ?? 0) < 0 ? "text-down" : "text-muted"}`}>{R(x.r)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {st.closed > 0 && <p className="mt-1 border-t border-border pt-1 text-muted">Thắng {st.wins} · Thua {st.losses} · TB {R(st.avgR)}</p>}
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 const LAYER_DASHES: { v: LayerDash; label: string }[] = [
@@ -176,7 +300,7 @@ function OutputStyleControls({ ind, onChange }: { ind: ActiveIndicator; onChange
     </div>
   );
 }
-const STYLED_LAYERS = new Set<string>(["chart", "wedges", "rejects", "levels", "periods", "sessions", "elliott"]);
+const STYLED_LAYERS = new Set<string>(["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott"]);
 const REJECT_MAS = [50, 100, 200];
 const DEPTHS = [{ v: 3, label: "Nhạy" }, { v: 5, label: "Vừa" }, { v: 8, label: "Chặt" }];
 const STATUS_VI: Record<string, string> = { forming: "đang hình thành", ready: "sẵn sàng phá", breakoutUp: "đã phá lên", breakoutDown: "đã phá xuống", failed: "thất bại", expired: "hết hiệu lực" };
@@ -497,7 +621,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const htf = useHtf(symbol, tf, view);
   // main trend for Upthrust / Spring and the confluence checklist: the next timeframe at least 4× larger
   const trendTf = autoHtf(tf);
-  const trendBars = useTrendBars(symbol, auto.rejects ? trendTf : null);
+  const trendBars = useTrendBars(symbol, auto.rejects || (auto.scalp && auto.scalpTrend === "main") ? trendTf : null);
 
   // ---------- copy-trade activity and economic calendar for this symbol ----------
   useEffect(() => {
@@ -872,9 +996,13 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       patterns: auto.chart && bs.length ? chartPatterns(bs, { depth: auto.depth, max: 6 }) : [],
       wedges: auto.wedges && bs.length ? microWedges(bs, { max: 3 }) : [],
       rejects: auto.rejects && bs.length
-        ? maRejections(bs, { period: auto.rejectMa, lookback: 400, max: 8, htfBars: trendBars ?? undefined, trendOnly: auto.rejectTrend }).filter((r) => r.stage !== "failed")
+        ? maRejections(bs, { period: auto.rejectMa, lookback: 400, max: 12, htfBars: trendBars ?? undefined, trendOnly: auto.rejectTrend })
+          .filter((r) => r.stage !== "failed" || zoneStyleOf(layerStyleOf("rejects", auto.styles)).showFailed)
         : [],
       checklist: auto.rejects && bs.length ? confluenceChecklist(bs, { htfBars: trendBars ?? undefined }) : null,
+      scalp: auto.scalp && bs.length
+        ? hiddenDivScalp(bs, { right: auto.scalpRight, trend: auto.scalpTrend, main: auto.scalpTrend === "main" ? mainTrend(bs, trendBars ?? undefined).state : undefined })
+        : [],
       // markers only on the latest bars, and without marubozu (a strong bar, not a reversal), to keep the chart readable
       candles: auto.candles && bs.length ? candlestickPatterns(bs).filter((c) => c.i >= bs.length - 80 && !c.kind.endsWith("Marubozu")) : [],
       levels: auto.levels && bs.length ? closeLevels(bs, { max: 6 }) : [],
@@ -884,7 +1012,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     };
   }, [rawBars, auto, step, trendBars]);
   const autoDraw = useMemo<AutoDraw>(() => {
-    if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
+    if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
     return {
       styles: auto.styles,
       // the three newest patterns that still matter; older ones stay listed only while they are recent
@@ -901,8 +1029,17 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       ],
       sessions: found.sessions,
       zones: found.rejects.map((r) => ({
-        layer: "rejects" as const, bias: r.bias, faded: r.stage === "faded", ...r.zone,
-        label: `${r.bias < 0 ? "Upthrust" : "Spring"} EMA${auto.rejectMa} · ${r.confluence}/${r.checks.length}`,
+        layer: "rejects" as const, bias: r.bias, faded: r.stage === "failed", ...r.zone,
+        label: `${r.name.replace(" tại EMA", "")} · EMA${auto.rejectMa} · ${r.confluence}/${r.checks.length}`,
+        short: r.name.replace(" tại EMA", ""), entry: r.entry, stop: r.stop, target: r.target,
+      })),
+      vlines: found.scalp.map((t) => ({ layer: "scalp" as const, t: t.divTime, bias: t.dir, label: t.dir > 0 ? "Hội tụ ẩn" : "Phân kỳ ẩn" })),
+      // boxes only for today's trades and the latest one: older ones keep just their vertical line
+      trades: found.scalp.filter((t, k, all) => t.status !== "cancelled"
+        && (k === all.length - 1 || new Date(t.time * 1000).toDateString() === new Date().toDateString())).map((t) => ({
+        layer: "scalp" as const, dir: t.dir, start: t.time, end: t.exitTime, entry: t.entry, sl: t.sl, tps: t.tps, hits: t.hits,
+        live: t.status === "open" || t.status === "pending",
+        label: `${t.dir > 0 ? "Mua" : "Bán"} ${fmt(t.entry, info.digits)}${t.r != null ? ` · ${t.r >= 0 ? "+" : ""}${t.r.toFixed(2)}R` : ""}`,
       })),
       waves: found.elliott && {
         points: found.elliott.points.map((q) => ({ t: q.time, p: q.price, label: q.label, provisional: q.provisional })),
@@ -916,6 +1053,15 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       },
     };
   }, [found, info.digits, auto.waveColor, auto.styles, auto.rejectMa]);
+  // the running scalp trade on the price scale, next to the account's own positions
+  const scalpLast = found.scalp.length ? found.scalp[found.scalp.length - 1] : null;
+  const scalpLive = scalpLast && (scalpLast.status === "open" || scalpLast.status === "pending") ? scalpLast : null;
+  const allLines = useMemo<PriceLineSpec[]>(() => !scalpLive || indHidden ? tradeLines : [
+    ...tradeLines,
+    { price: scalpLive.entry, color: COLORS.muted, title: `Scalp ${scalpLive.dir > 0 ? "Mua" : "Bán"}${scalpLive.status === "pending" ? " (chờ)" : ""}`, dashed: scalpLive.status === "pending" },
+    { price: scalpLive.sl, color: COLORS.down, title: "SL scalp" },
+    ...scalpLive.tps.map((p, k) => ({ price: p, color: COLORS.up, title: `TP${k + 1}`, dashed: k >= scalpLive.hits })),
+  ], [tradeLines, scalpLive, indHidden]);
   const chartMarkers = useMemo<TimedMarker[]>(() => [
     ...tradeMarkers,
     // candlestick-pattern labels belong to pattern recognition: "Ẩn tất cả" takes them off too
@@ -928,12 +1074,12 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const sessionNow = auto.sessions && clock ? sessionStatus(Math.floor(clock / 1000)) : null;
   const patternChips = found.patterns.filter((p) => p.status !== "expired").slice(0, 4);
   const wedgeChips = found.wedges.filter((w) => w.stage !== "expired").slice(0, 3);
-  const rejectChips = found.rejects.filter((r) => r.stage !== "faded").slice(0, 3);
+  const rejectChips = found.rejects.filter((r) => r.stage !== "failed").slice(0, 3);
   // the checklist of the newest setup while it is fresh (10 bars), otherwise the conditions as they stand now
   const freshReject = found.rejects[0] && rawBars?.length && found.rejects[0].time >= rawBars[rawBars.length - 1].time - 10 * step ? found.rejects[0] : null;
   const checklist = freshReject
     ? { title: `${freshReject.name} lúc ${new Date(freshReject.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`, bias: freshReject.bias, items: freshReject.checks, count: freshReject.confluence }
-    : found.checklist && { title: `Hiện tại · tìm ${found.checklist.bias < 0 ? "Upthrust (bán)" : "Spring (mua)"}`, ...found.checklist };
+    : found.checklist && { title: `Hiện tại · tìm ${found.checklist.bias < 0 ? "đảo chiều giảm (bán)" : "đảo chiều tăng (mua)"}`, ...found.checklist };
   const trendSrc = trendBars && trendBars.length >= 210 && trendTf ? tfLabel(trendTf) : tfLabel(tf);
   const briefChecklist = auto.rejects && checklist ? { ...checklist, trendSrc } : null;
   // báo khi vùng từ chối mới nhất được xác nhận trên 3 nến gần nhất (mỗi vùng báo một lần)
@@ -1228,7 +1374,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                 {auto.rejects && (
                   <label className="flex cursor-pointer items-start gap-2 px-1" title="Xu hướng chính: EMA50 so với EMA200 và giá so với EMA200 trên khung lớn hơn (gấp ≥ 4 lần khung đang xem)">
                     <input type="checkbox" className="mt-0.5" checked={auto.rejectTrend} onChange={(e) => setAuto((a) => ({ ...a, rejectTrend: e.target.checked }))} />
-                    <span>Chỉ nhận diện thuận xu hướng chính ({trendTf ? tfLabel(trendTf) : tfLabel(tf)})<span className="block text-muted">Xu hướng giảm chỉ tìm Upthrust (bán), xu hướng tăng chỉ tìm Spring (mua)</span></span>
+                    <span>Chỉ nhận diện thuận xu hướng chính ({trendTf ? tfLabel(trendTf) : tfLabel(tf)})<span className="block text-muted">Xu hướng giảm chỉ tìm Nhấn chìm giảm / Sao Hôm (bán), xu hướng tăng chỉ tìm Nhấn chìm tăng / Sao Mai (mua)</span></span>
                   </label>
                 )}
                 {auto.rejects && (
@@ -1240,6 +1386,29 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                           className={`px-1.5 py-0.5 ${auto.rejectMa === p ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>{p}</button>
                       ))}
                     </span>
+                  </div>
+                )}
+                {auto.scalp && (
+                  <div className="grid gap-1.5 rounded border border-border px-2 py-1.5">
+                    <span className="text-foreground">Scalp phân kỳ ẩn</span>
+                    <label className="flex items-center justify-between gap-2" title="Phân kỳ/hội tụ ẩn là tín hiệu đi tiếp xu hướng: chỉ lấy lệnh cùng chiều xu hướng">
+                      <span className="text-muted">Lọc xu hướng</span>
+                      <select value={auto.scalpTrend} onChange={(e) => setAuto((a) => ({ ...a, scalpTrend: e.target.value as AutoSettings["scalpTrend"] }))}>
+                        <option value="ema">EMA50 / EMA200 khung này</option>
+                        <option value="main">Xu hướng chính ({trendTf ? tfLabel(trendTf) : tfLabel(tf)})</option>
+                        <option value="off">Không lọc</option>
+                      </select>
+                    </label>
+                    <label className="flex items-center justify-between gap-2" title="Số nến sau đỉnh/đáy RSI để xác nhận: ít thì vào sớm hơn nhưng dễ bị vẽ lại; chỉ báo RSI mặc định dùng 5">
+                      <span className="text-muted">Xác nhận sau</span>
+                      <select value={auto.scalpRight} onChange={(e) => setAuto((a) => ({ ...a, scalpRight: Number(e.target.value) }))}>
+                        {[2, 3, 5].map((n) => <option key={n} value={n}>{n} nến</option>)}
+                      </select>
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input type="checkbox" checked={auto.scalpPanels} onChange={(e) => setAuto((a) => ({ ...a, scalpPanels: e.target.checked }))} />
+                      <span>Hiện bảng thông số lệnh và lịch sử lệnh trong ngày</span>
+                    </label>
                   </div>
                 )}
                 {auto.elliott && (
@@ -1384,11 +1553,11 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                   `EMA${auto.rejectMa} ${fmt(r.ma, info.digits)} · đỉnh/đáy chạm ${fmt(r.peak, info.digits)} lúc ${new Date(r.time * 1000).toLocaleString("vi-VN")}`,
                   ...r.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}: ${c.detail}`),
                   r.reasons.length ? `Điểm ${r.score}/100: ${r.reasons.join(", ")}` : `Điểm ${r.score}/100`,
-                  r.entry != null ? `Vào ${fmt(r.entry, info.digits)} · SL ${fmt(r.stop ?? 0, info.digits)} · TP 2R ${fmt(r.target ?? 0, info.digits)}` : "Chờ nến xác nhận (đóng cửa xa đỉnh ≥ 1 ATR và dưới EMA)",
+                  r.entry != null ? `Vào ${fmt(r.entry, info.digits)} · SL ${fmt(r.stop ?? 0, info.digits)} · TP 2R ${fmt(r.target ?? 0, info.digits)}` : "",
                   "Chỉ để tham khảo, không phải khuyến nghị.",
                 ].join("\n")}
-                className={`rounded border px-1.5 py-0.5 ${r.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${r.stage === "watching" ? "animate-pulse" : ""}`}>
-                ▣ {r.name}{auto.rejectMa} · {r.stage === "confirmed" ? "đã xác nhận" : "đang theo dõi"} · {r.checks.map((c) => (c.ok ? "✓" : "✗")).join("")} {r.confluence}/{r.checks.length} · {r.score}đ{r.entry != null ? ` · vào ${fmt(r.entry, info.digits)} SL ${fmt(r.stop ?? 0, info.digits)}` : ""}
+                className={`rounded border px-1.5 py-0.5 ${r.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${r.stage === "failed" ? "opacity-50" : ""}`}>
+                ▣ {r.name}{auto.rejectMa} · {r.stage === "confirmed" ? "đã xác nhận" : "đã chạm SL"} · {r.checks.map((c) => (c.ok ? "✓" : "✗")).join("")} {r.confluence}/{r.checks.length} · {r.score}đ{r.entry != null ? ` · vào ${fmt(r.entry, info.digits)} SL ${fmt(r.stop ?? 0, info.digits)}` : ""}
               </span>
             ))}
             {patternChips.map((p) => (
@@ -1445,9 +1614,10 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         <div className="relative h-[65vh] min-h-[420px] lg:h-auto lg:min-w-0 lg:flex-1">
           <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={indHidden ? NO_INDICATORS : indicators}
             chartType={view.type} scaleMode={view.scale} magnet={view.magnet} style={view.style}
-            hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={tradeLines} patternText={!textHidden}
+            hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={allLines} patternText={!textHidden}
             tool={tool} onAddLine={addLine} onAddShape={addShape} onSelect={setSelected} onChangeShape={changeShape} viewKey={key}
             live={live} liveKey={streamKey} htf={htf} />
+          {auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0 && <ScalpPanels trades={found.scalp} digits={info.digits} />}
           {loading && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm text-muted">Đang tải {symbol}…</div>}
           {!loading && data?.error && (
             <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-down">{data.error}</div>

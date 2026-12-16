@@ -19,7 +19,7 @@ async function Backtest({ searchParams }: { searchParams: PageProps<"/backtest">
   return (
     <>
       <PageHeader title="Backtest"
-        sub="Đo độ chính xác của phần tự nhận diện (Upthrust/Spring và hợp lưu, Elliott, nêm nhỏ, mô hình giá) trên lịch sử dài tới 20.000 nến, và chạy thử chiến lược chỉ báo. Chỉ để đánh giá, không phải khuyến nghị." />
+        sub="Đo độ chính xác của phần tự nhận diện (nến đảo chiều tại EMA và hợp lưu, Elliott, nêm nhỏ, mô hình giá) trên lịch sử dài tới 20.000 nến, và chạy thử chiến lược chỉ báo. Chỉ để đánh giá, không phải khuyến nghị." />
       <BacktestView initialSymbol={SYMBOLS[want] ? want : "XAUUSD"} />
     </>
   );
