@@ -78,7 +78,7 @@ const CANDLE_PRESETS = [
 const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
   { key: "chart", label: "Mô hình giá", hint: "Tam giác tăng/giảm/cân, tam giác mở rộng (tam giác ngược), nêm, hai đỉnh/hai đáy, vai đầu vai" },
   { key: "wedges", label: "Nêm nhỏ tiếp diễn (báo sớm)", hint: "Sau một nhịp mạnh, giá hồi trong nêm hẹp dần; chấm điểm 0–100 (key level/EMA21, khối lượng, biên độ, RSI) và báo Sẵn sàng trước khi phá" },
-  { key: "rejects", label: "Upthrust / Spring tại EMA + checklist hợp lưu", hint: "Upthrust: giá dưới EMA chậm hồi lên chạm/xuyên EMA rồi bị đạp xuống (râu trên dài, bẫy tăng, nến đảo chiều). Spring ngược lại. Phủ nền mờ vùng mẫu, chấm điểm 0–100 và checklist 3 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200" },
+  { key: "rejects", label: "Upthrust / Spring tại EMA + checklist hợp lưu", hint: "Upthrust: giá dưới EMA chậm hồi lên chạm/xuyên EMA rồi bị đạp xuống (râu trên dài, bẫy tăng, nến đảo chiều). Spring ngược lại. Phủ nền mờ vùng mẫu, chấm điểm 0–100 và checklist 4 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200, volume tăng đột biến" },
   { key: "candles", label: "Mô hình nến", hint: "Búa, sao băng, nhấn chìm, harami, sao mai/sao hôm, ba chàng lính/ba con quạ, nhíp, marubozu…" },
   { key: "levels", label: "Key level theo giá đóng cửa", hint: "Vùng giá nến hay đóng cửa và đảo chiều; nét đậm hơn = mạnh hơn" },
   { key: "periods", label: "Giá đóng cửa ngày/tuần/tháng trước", hint: "Theo lịch UTC" },
@@ -902,7 +902,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       sessions: found.sessions,
       zones: found.rejects.map((r) => ({
         layer: "rejects" as const, bias: r.bias, faded: r.stage === "faded", ...r.zone,
-        label: `${r.bias < 0 ? "Upthrust" : "Spring"} EMA${auto.rejectMa} · ${r.confluence}/3`,
+        label: `${r.bias < 0 ? "Upthrust" : "Spring"} EMA${auto.rejectMa} · ${r.confluence}/${r.checks.length}`,
       })),
       waves: found.elliott && {
         points: found.elliott.points.map((q) => ({ t: q.time, p: q.price, label: q.label, provisional: q.provisional })),
@@ -935,6 +935,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     ? { title: `${freshReject.name} lúc ${new Date(freshReject.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`, bias: freshReject.bias, items: freshReject.checks, count: freshReject.confluence }
     : found.checklist && { title: `Hiện tại · tìm ${found.checklist.bias < 0 ? "Upthrust (bán)" : "Spring (mua)"}`, ...found.checklist };
   const trendSrc = trendBars && trendBars.length >= 210 && trendTf ? tfLabel(trendTf) : tfLabel(tf);
+  const briefChecklist = auto.rejects && checklist ? { ...checklist, trendSrc } : null;
   // báo khi vùng từ chối mới nhất được xác nhận trên 3 nến gần nhất (mỗi vùng báo một lần)
   const rejectSeen = useRef(new Set<string>());
   const liveReject = found.rejects[0];
@@ -943,7 +944,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   useEffect(() => {
     if (!rejectKey || !liveReject || rejectSeen.current.has(rejectKey)) return;
     rejectSeen.current.add(rejectKey);
-    const text = `${liveReject.name}${auto.rejectMa} xác nhận${liveReject.entry != null ? ` tại ${fmt(liveReject.entry, info.digits)}` : ""} · hợp lưu ${liveReject.confluence}/3`;
+    const text = `${liveReject.name}${auto.rejectMa} xác nhận${liveReject.entry != null ? ` tại ${fmt(liveReject.entry, info.digits)}` : ""} · hợp lưu ${liveReject.confluence}/${liveReject.checks.length}`;
     setNotice(`🔔 ${symbol}: ${text}`);
     if (document.hasFocus() === false && typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(`${symbol} · ${text}`);
   }, [rejectKey, liveReject, symbol, info.digits, auto.rejectMa]);
@@ -1008,7 +1009,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             );
           })}
         </ul>
-        <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tfLabel={tfInfo.label} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes}
+        <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tfLabel={tfInfo.label} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
           onPick={(m) => { setSymbol(m); setTool(null); setSelected(null); }} />
       </aside>
 
@@ -1387,7 +1388,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                   "Chỉ để tham khảo, không phải khuyến nghị.",
                 ].join("\n")}
                 className={`rounded border px-1.5 py-0.5 ${r.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${r.stage === "watching" ? "animate-pulse" : ""}`}>
-                ▣ {r.name}{auto.rejectMa} · {r.stage === "confirmed" ? "đã xác nhận" : "đang theo dõi"} · {r.checks.map((c) => (c.ok ? "✓" : "✗")).join("")} {r.confluence}/3 · {r.score}đ{r.entry != null ? ` · vào ${fmt(r.entry, info.digits)} SL ${fmt(r.stop ?? 0, info.digits)}` : ""}
+                ▣ {r.name}{auto.rejectMa} · {r.stage === "confirmed" ? "đã xác nhận" : "đang theo dõi"} · {r.checks.map((c) => (c.ok ? "✓" : "✗")).join("")} {r.confluence}/{r.checks.length} · {r.score}đ{r.entry != null ? ` · vào ${fmt(r.entry, info.digits)} SL ${fmt(r.stop ?? 0, info.digits)}` : ""}
               </span>
             ))}
             {patternChips.map((p) => (
@@ -1403,23 +1404,6 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
               </span>
             )}
             </span>
-          </div>
-        )}
-
-        {/* confluence checklist for Upthrust / Spring */}
-        {auto.rejects && checklist && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs">
-            <span className={`font-semibold ${checklist.count === 3 ? (checklist.bias < 0 ? "text-down" : "text-up") : "text-foreground"}`}
-              title={`Xu hướng chính đọc trên khung ${trendSrc}. Chỉ để tham khảo, không phải khuyến nghị.`}>
-              ☑ Hợp lưu {checklist.count}/3
-            </span>
-            <span className="text-muted">{checklist.title}</span>
-            {checklist.items.map((c) => (
-              <span key={c.id} title={c.detail} className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${c.ok ? "border-up/40 text-up" : "border-border text-muted"}`}>
-                <span aria-hidden>{c.ok ? "✓" : "✗"}</span>{c.id === "trend" ? `${c.label} (${trendSrc})` : c.label}
-                <span className="text-muted/80">· {c.detail}</span>
-              </span>
-            ))}
           </div>
         )}
 

@@ -496,7 +496,7 @@ export function candlestickPatterns(bars, { doji = false } = {}) {
 // ---------- Upthrust / Spring at a slow EMA, with a confluence checklist ----------
 
 export const MA_REJECTION_NAMES = { maRejectBear: "Upthrust tại EMA", maRejectBull: "Spring tại EMA" };
-export const CONFLUENCE_LABELS = { trend: "Thuận xu hướng chính", hiddenDiv: "Phân kỳ / hội tụ ẩn (RSI)", ema200: "Tín hiệu ngay EMA200" };
+export const CONFLUENCE_LABELS = { trend: "Thuận xu hướng chính", hiddenDiv: "Phân kỳ / hội tụ ẩn (RSI)", ema200: "Tín hiệu ngay EMA200", volume: "Volume tăng đột biến" };
 
 /**
  * Main (higher-timeframe) trend for every bar of `bars`: "up" | "down" | "side" | null, from trendSeries (EMA50 vs
@@ -529,7 +529,8 @@ export function mainTrend(bars, htfBars) {
  *              5–60 bars back, nothing higher since) above the setup's high, while RSI there (its highest within 2 bars)
  *              is at least 1 point under RSI at the setup (sell: lower high in price, higher high in RSI; buy mirrored)
  *   ema200     the bars i-2..i+1 trade within 0.3 ATR of EMA200
- * @returns {{ id: "trend"|"hiddenDiv"|"ema200", label: string, ok: boolean, detail: string }[]}
+ *   volume     the biggest volume of bars i-2..i+1 is at least 1.5× the average of the 20 bars before them
+ * @returns {{ id: "trend"|"hiddenDiv"|"ema200"|"volume", label: string, ok: boolean, detail: string }[]}
  */
 function checklistAt(bars, i, bias, ctx) {
   const last = bars.length - 1, a = ctx.atr[i];
@@ -548,7 +549,19 @@ function checklistAt(bars, i, bias, ctx) {
   }
   const ema200 = { id: "ema200", label: CONFLUENCE_LABELS.ema200, ok: dist <= 0.3 * a,
     detail: !Number.isFinite(dist) ? "EMA200 chưa đủ dữ liệu" : dist === 0 ? "Nến chạm / xuyên EMA200" : `Cách EMA200 ${(dist / a).toFixed(1)} ATR` };
-  return [trend, hiddenDiv, ema200];
+  return [trend, hiddenDiv, ema200, volumeCheck(bars, Math.max(0, i - 2), Math.min(last, i + 1))];
+}
+
+/** Volume item: the biggest volume of bars from..to against the mean of the 20 bars before `from`. */
+function volumeCheck(bars, from, to) {
+  let peak = 0, sum = 0, n = 0;
+  for (let k = from; k <= to; k++) peak = Math.max(peak, bars[k].volume || 0);
+  for (let k = Math.max(0, from - 20); k < from; k++) { sum += bars[k].volume || 0; n++; }
+  const avg = n ? sum / n : 0;
+  const label = CONFLUENCE_LABELS.volume;
+  if (!(avg > 0) || !(peak > 0)) return { id: "volume", label, ok: false, detail: "Không có dữ liệu volume" };
+  const x = peak / avg;
+  return { id: "volume", label, ok: x >= 1.5, detail: `Volume gấp ${x.toFixed(1)}× trung bình 20 nến` };
 }
 /** The hidden divergence of `checklistAt` at bar i (price high/low of bars i-2..i+1), or null. */
 function hiddenDivAt(bars, i, bias, ctx) {
@@ -592,7 +605,8 @@ function confluenceCtx(bars, opts) {
 /**
  * The checklist as it stands on the last bar, for the side the main trend points to (a down trend looks for an
  * Upthrust, an up trend for a Spring; sideways checks the sell side and fails the trend item). The hidden
- * divergence is read at the last bar; EMA200 counts when the last 5 bars came within 0.3 ATR of it.
+ * divergence is read at the last bar; EMA200 counts when the last 5 bars came within 0.3 ATR of it, and the volume
+ * item looks at the biggest volume of the last 5 bars.
  * @param {{ htfBars?: object[], main?: (string|null)[] }} [opts]
  * @returns {{ bias: -1|1, items: { id: string, label: string, ok: boolean, detail: string }[], count: number } | null}
  */
@@ -612,6 +626,8 @@ export function confluenceChecklist(bars, opts = {}) {
     }
     if (dist <= 0.3 * ctx.atr[last]) items[2] = { ...e, ok: true, detail: "Giá vừa chạm EMA200 trong 5 nến gần nhất" };
   }
+  // volume over the last 5 bars, like EMA200
+  items[3] = volumeCheck(bars, last - 4, last);
   return { bias, items, count: items.filter((x) => x.ok).length };
 }
 

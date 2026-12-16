@@ -107,7 +107,7 @@ declare module "@qt/core/patterns" {
   export function microWedges(bars: Bar[], opts?: {
     depth?: number; lookback?: number; impulseAtr?: number; maxImpulseBars?: number; readyScore?: number; max?: number; levels?: number[];
   }): MicroWedge[];
-  export type ConfluenceItem = { id: "trend" | "hiddenDiv" | "ema200"; label: string; ok: boolean; detail: string };
+  export type ConfluenceItem = { id: "trend" | "hiddenDiv" | "ema200" | "volume"; label: string; ok: boolean; detail: string };
   export type MaRejection = {
     kind: "maRejectBear" | "maRejectBull"; name: string; bias: -1 | 1; i: number; time: number; peak: number; ma: number;
     stage: "watching" | "confirmed" | "failed" | "faded"; score: number; reasons: string[];

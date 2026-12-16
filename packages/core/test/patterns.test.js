@@ -280,7 +280,7 @@ test('upthrust carries the confluence checklist; trendOnly keeps only readings w
   const down = bars.map(() => 'down'), up = bars.map(() => 'up');
   const [r] = P.maRejections(bars, { period: 20, main: down });
   assert.equal(r.name, 'Upthrust tại EMA');
-  assert.deepEqual(r.checks.map((c) => c.id), ['trend', 'hiddenDiv', 'ema200']);
+  assert.deepEqual(r.checks.map((c) => c.id), ['trend', 'hiddenDiv', 'ema200', 'volume']);
   assert.equal(r.checks[0].ok, true);
   assert.equal(r.withTrend, true);
   assert.equal(r.confluence, r.checks.filter((c) => c.ok).length);
@@ -315,4 +315,16 @@ test('main trend uses only higher-timeframe bars already closed, and falls back 
   const at249 = P.mainTrend(chart.slice(0, 1), htf.slice(0, 250)).state[0];
   assert.equal(m.state[0], at249);
   assert.equal(P.mainTrend(chart, htf.slice(0, 100)).source, 'chart');
+});
+
+test('volume item: a spike of at least 1.5x the 20-bar average around the setup', () => {
+  const bars = upthrustBars();
+  const quiet = P.maRejections(bars, { period: 20, main: bars.map(() => 'down') })[0];
+  assert.equal(quiet.checks[3].ok, false, quiet.checks[3].detail);   // every bar has volume 1
+  const loud = bars.map((b, k) => (k === 63 ? { ...b, volume: 3 } : b));
+  const r = P.maRejections(loud, { period: 20, main: loud.map(() => 'down') })[0];
+  assert.equal(r.checks[3].ok, true);
+  assert.match(r.checks[3].detail, /3\.0×/);
+  const none = bars.map((b) => ({ ...b, volume: 0 }));
+  assert.equal(P.maRejections(none, { period: 20 })[0].checks[3].detail, 'Không có dữ liệu volume');
 });
