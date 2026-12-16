@@ -11,12 +11,12 @@ import { PatternAlertsButton } from "./pattern-alerts";
 import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
-import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars } from "./feed";
+import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
 import { PriceChart, type ActiveIndicator, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
-import { CHART_TEMPLATES, WAVE_COLORS, LAYER_STYLE_DEFAULT, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
+import { CHART_TEMPLATES, WAVE_COLORS, layerStyleOf, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
 import { elliottWaves } from "@qt/core/elliott";
-import { candlestickPatterns, chartPatterns, closeLevels, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
+import { candlestickPatterns, chartPatterns, closeLevels, confluenceChecklist, maRejections, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
 import type { TradesResponse } from "@/app/api/trades/route";
 import type { CalendarEvent } from "@/app/api/calendar/route";
 
@@ -26,7 +26,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -75,9 +75,10 @@ const CANDLE_PRESETS = [
   { label: "Xanh dương / Cam", up: "#4f8cff", down: "#f5a142" },
   { label: "Xám / Đen", up: "#9aa4b2", down: "#000000" },
 ];
-const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
+const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
   { key: "chart", label: "Mô hình giá", hint: "Tam giác tăng/giảm/cân, tam giác mở rộng (tam giác ngược), nêm, hai đỉnh/hai đáy, vai đầu vai" },
   { key: "wedges", label: "Nêm nhỏ tiếp diễn (báo sớm)", hint: "Sau một nhịp mạnh, giá hồi trong nêm hẹp dần; chấm điểm 0–100 (key level/EMA21, khối lượng, biên độ, RSI) và báo Sẵn sàng trước khi phá" },
+  { key: "rejects", label: "Upthrust / Spring tại EMA + checklist hợp lưu", hint: "Upthrust: giá dưới EMA chậm hồi lên chạm/xuyên EMA rồi bị đạp xuống (râu trên dài, bẫy tăng, nến đảo chiều). Spring ngược lại. Phủ nền mờ vùng mẫu, chấm điểm 0–100 và checklist 3 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200" },
   { key: "candles", label: "Mô hình nến", hint: "Búa, sao băng, nhấn chìm, harami, sao mai/sao hôm, ba chàng lính/ba con quạ, nhíp, marubozu…" },
   { key: "levels", label: "Key level theo giá đóng cửa", hint: "Vùng giá nến hay đóng cửa và đảo chiều; nét đậm hơn = mạnh hơn" },
   { key: "periods", label: "Giá đóng cửa ngày/tuần/tháng trước", hint: "Theo lịch UTC" },
@@ -90,9 +91,9 @@ function LayerStyleControls({ k, value, onChange }: { k: LayerKey; value: LayerS
   const lines = k === "chart" || k === "wedges";
   return (
     <div className="ml-6 grid gap-1 rounded border border-border bg-panel-2/40 px-2 py-1.5">
-      <label className={row}><span className="text-muted">Độ đậm</span>
+      <label className={row} title={k === "rejects" ? "Độ đậm của lớp nền phủ lên vùng mô hình" : undefined}><span className="text-muted">{k === "rejects" ? "Độ đậm nền" : "Độ đậm"}</span>
         <input type="range" min={10} max={100} step={5} value={Math.round(value.opacity * 100)} onChange={(e) => onChange({ ...value, opacity: Number(e.target.value) / 100 })} />
-        <span className="text-right font-mono">{Math.round(value.opacity * 100)}%</span></label>
+        <span className="text-right font-mono">{k === "rejects" ? Math.round(36 * value.opacity) : Math.round(value.opacity * 100)}%</span></label>
       <label className={row}><span className="text-muted">Độ dày nét</span>
         <input type="range" min={0.5} max={3} step={0.25} value={value.width} onChange={(e) => onChange({ ...value, width: Number(e.target.value) })} />
         <span className="text-right font-mono">×{value.width}</span></label>
@@ -126,7 +127,7 @@ function LayerStyleControls({ k, value, onChange }: { k: LayerKey; value: LayerS
           {LAYER_DASHES.map((d) => <option key={d.v} value={d.v}>{d.label}</option>)}
         </select>
         <span /></label>
-      <button onClick={() => onChange(LAYER_STYLE_DEFAULT)} className="justify-self-start text-muted hover:text-foreground">↺ Mặc định</button>
+      <button onClick={() => onChange(layerStyleOf(k))} className="justify-self-start text-muted hover:text-foreground">↺ Mặc định</button>
     </div>
   );
 }
@@ -175,7 +176,8 @@ function OutputStyleControls({ ind, onChange }: { ind: ActiveIndicator; onChange
     </div>
   );
 }
-const STYLED_LAYERS = new Set<string>(["chart", "wedges", "levels", "periods", "sessions", "elliott"]);
+const STYLED_LAYERS = new Set<string>(["chart", "wedges", "rejects", "levels", "periods", "sessions", "elliott"]);
+const REJECT_MAS = [50, 100, 200];
 const DEPTHS = [{ v: 3, label: "Nhạy" }, { v: 5, label: "Vừa" }, { v: 8, label: "Chặt" }];
 const STATUS_VI: Record<string, string> = { forming: "đang hình thành", ready: "sẵn sàng phá", breakoutUp: "đã phá lên", breakoutDown: "đã phá xuống", failed: "thất bại", expired: "hết hiệu lực" };
 
@@ -446,7 +448,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const [htfMenu, setHtfMenu] = useState(false);
   const [autoMenu, setAutoMenu] = useState(false);
   const [styleFor, setStyleFor] = useState<LayerKey | null>(null);
-  const layerStyle = (k: LayerKey): LayerStyle => ({ ...LAYER_STYLE_DEFAULT, ...auto.styles?.[k] });
+  const layerStyle = (k: LayerKey): LayerStyle => layerStyleOf(k, auto.styles);
   const setLayerStyle = (k: LayerKey, s: LayerStyle) => setAuto((a) => ({ ...a, styles: { ...a.styles, [k]: s } }));
   const [styleMenu, setStyleMenu] = useState(false);
   const setStyle = (patch: Partial<ChartStyle>) => setView((v) => ({ ...v, style: { ...v.style, ...patch } }));
@@ -493,6 +495,9 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   useEffect(() => liveSpotUsdFactors(futTickers ? futTickers.split(",") : [], usdFactors.current), [futTickers]);
   const { data, loading, updatedAt, live, stream, streamKey, step, tfInfo, key } = useBarsFeed(symbol, tf, usdFactors);
   const htf = useHtf(symbol, tf, view);
+  // main trend for Upthrust / Spring and the confluence checklist: the next timeframe at least 4× larger
+  const trendTf = autoHtf(tf);
+  const trendBars = useTrendBars(symbol, auto.rejects ? trendTf : null);
 
   // ---------- copy-trade activity and economic calendar for this symbol ----------
   useEffect(() => {
@@ -866,6 +871,10 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     return {
       patterns: auto.chart && bs.length ? chartPatterns(bs, { depth: auto.depth, max: 6 }) : [],
       wedges: auto.wedges && bs.length ? microWedges(bs, { max: 3 }) : [],
+      rejects: auto.rejects && bs.length
+        ? maRejections(bs, { period: auto.rejectMa, lookback: 400, max: 8, htfBars: trendBars ?? undefined, trendOnly: auto.rejectTrend }).filter((r) => r.stage !== "failed")
+        : [],
+      checklist: auto.rejects && bs.length ? confluenceChecklist(bs, { htfBars: trendBars ?? undefined }) : null,
       // markers only on the latest bars, and without marubozu (a strong bar, not a reversal), to keep the chart readable
       candles: auto.candles && bs.length ? candlestickPatterns(bs).filter((c) => c.i >= bs.length - 80 && !c.kind.endsWith("Marubozu")) : [],
       levels: auto.levels && bs.length ? closeLevels(bs, { max: 6 }) : [],
@@ -873,9 +882,9 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       sessions: auto.sessions && step <= 3600 ? sessionBoxes(bs, step) : [],
       elliott: auto.elliott && bs.length ? elliottWaves(bs, { depth: auto.depth, upOnly: auto.waveUpOnly }) : null,
     };
-  }, [rawBars, auto, step]);
+  }, [rawBars, auto, step, trendBars]);
   const autoDraw = useMemo<AutoDraw>(() => {
-    if (!found.patterns.length && !found.wedges.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
+    if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
     return {
       styles: auto.styles,
       // the three newest patterns that still matter; older ones stay listed only while they are recent
@@ -891,6 +900,10 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         ...found.periods.map((p) => ({ layer: "periods" as const, price: p.price, from: p.time, color: COLORS.muted, width: 1, dashed: true, label: `${p.label} ${fmt(p.price, info.digits)}` })),
       ],
       sessions: found.sessions,
+      zones: found.rejects.map((r) => ({
+        layer: "rejects" as const, bias: r.bias, faded: r.stage === "faded", ...r.zone,
+        label: `${r.bias < 0 ? "Upthrust" : "Spring"} EMA${auto.rejectMa} · ${r.confluence}/3`,
+      })),
       waves: found.elliott && {
         points: found.elliott.points.map((q) => ({ t: q.time, p: q.price, label: q.label, provisional: q.provisional })),
         target: found.elliott.target,
@@ -902,7 +915,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         },
       },
     };
-  }, [found, info.digits, auto.waveColor, auto.styles]);
+  }, [found, info.digits, auto.waveColor, auto.styles, auto.rejectMa]);
   const chartMarkers = useMemo<TimedMarker[]>(() => [
     ...tradeMarkers,
     // candlestick-pattern labels belong to pattern recognition: "Ẩn tất cả" takes them off too
@@ -915,6 +928,25 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const sessionNow = auto.sessions && clock ? sessionStatus(Math.floor(clock / 1000)) : null;
   const patternChips = found.patterns.filter((p) => p.status !== "expired").slice(0, 4);
   const wedgeChips = found.wedges.filter((w) => w.stage !== "expired").slice(0, 3);
+  const rejectChips = found.rejects.filter((r) => r.stage !== "faded").slice(0, 3);
+  // the checklist of the newest setup while it is fresh (10 bars), otherwise the conditions as they stand now
+  const freshReject = found.rejects[0] && rawBars?.length && found.rejects[0].time >= rawBars[rawBars.length - 1].time - 10 * step ? found.rejects[0] : null;
+  const checklist = freshReject
+    ? { title: `${freshReject.name} lúc ${new Date(freshReject.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`, bias: freshReject.bias, items: freshReject.checks, count: freshReject.confluence }
+    : found.checklist && { title: `Hiện tại · tìm ${found.checklist.bias < 0 ? "Upthrust (bán)" : "Spring (mua)"}`, ...found.checklist };
+  const trendSrc = trendBars && trendBars.length >= 210 && trendTf ? tfLabel(trendTf) : tfLabel(tf);
+  // báo khi vùng từ chối mới nhất được xác nhận trên 3 nến gần nhất (mỗi vùng báo một lần)
+  const rejectSeen = useRef(new Set<string>());
+  const liveReject = found.rejects[0];
+  const rejectKey = liveReject && liveReject.stage === "confirmed" && rawBars?.length
+    && liveReject.zone.end >= rawBars[rawBars.length - 1].time - 3 * step ? `${symbol}${liveReject.kind}${liveReject.time}` : "";
+  useEffect(() => {
+    if (!rejectKey || !liveReject || rejectSeen.current.has(rejectKey)) return;
+    rejectSeen.current.add(rejectKey);
+    const text = `${liveReject.name}${auto.rejectMa} xác nhận${liveReject.entry != null ? ` tại ${fmt(liveReject.entry, info.digits)}` : ""} · hợp lưu ${liveReject.confluence}/3`;
+    setNotice(`🔔 ${symbol}: ${text}`);
+    if (document.hasFocus() === false && typeof Notification !== "undefined" && Notification.permission === "granted") new Notification(`${symbol} · ${text}`);
+  }, [rejectKey, liveReject, symbol, info.digits, auto.rejectMa]);
   // báo khi nêm nhỏ mới nhất chuyển sang Sẵn sàng / Đã phá (mỗi trạng thái báo một lần)
   const wedgeSeen = useRef(new Set<string>());
   const liveWedge = found.wedges[0];
@@ -1192,6 +1224,23 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                     {styleFor === l.key && <LayerStyleControls k={l.key as LayerKey} value={layerStyle(l.key as LayerKey)} onChange={(s) => setLayerStyle(l.key as LayerKey, s)} />}
                   </div>
                 ))}
+                {auto.rejects && (
+                  <label className="flex cursor-pointer items-start gap-2 px-1" title="Xu hướng chính: EMA50 so với EMA200 và giá so với EMA200 trên khung lớn hơn (gấp ≥ 4 lần khung đang xem)">
+                    <input type="checkbox" className="mt-0.5" checked={auto.rejectTrend} onChange={(e) => setAuto((a) => ({ ...a, rejectTrend: e.target.checked }))} />
+                    <span>Chỉ nhận diện thuận xu hướng chính ({trendTf ? tfLabel(trendTf) : tfLabel(tf)})<span className="block text-muted">Xu hướng giảm chỉ tìm Upthrust (bán), xu hướng tăng chỉ tìm Spring (mua)</span></span>
+                  </label>
+                )}
+                {auto.rejects && (
+                  <div className="flex items-center gap-2 px-1" title="Đường EMA chậm giá hồi về chạm (kháng cự/hỗ trợ động)">
+                    <span className="text-muted">EMA của mẫu</span>
+                    <span className="flex rounded border border-border">
+                      {REJECT_MAS.map((p) => (
+                        <button key={p} onClick={() => setAuto((a) => ({ ...a, rejectMa: p }))}
+                          className={`px-1.5 py-0.5 ${auto.rejectMa === p ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>{p}</button>
+                      ))}
+                    </span>
+                  </div>
+                )}
                 {auto.elliott && (
                   <div className="grid gap-1.5 rounded border border-border px-2 py-1.5">
                     <span className="text-foreground">Sóng Elliott</span>
@@ -1295,11 +1344,11 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         )}
 
         {/* automatic pattern recognition: its own folding row */}
-        {(wedgeChips.length > 0 || patternChips.length > 0 || liveCandle) && (
+        {(wedgeChips.length > 0 || rejectChips.length > 0 || patternChips.length > 0 || liveCandle) && (
           <div className="flex flex-wrap items-center gap-1.5 border-b border-border px-3 py-1.5 text-xs">
             <PanelToggle panel="pat" title="Thu gọn / mở rộng hàng nhận diện" className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-muted hover:bg-panel-2 hover:text-foreground">
               <span aria-hidden className="pat-collapsed:hidden">▾</span><span aria-hidden className="pat-expanded:hidden">▸</span>
-              Nhận diện ({wedgeChips.length + patternChips.length + (liveCandle ? 1 : 0) + (found.elliott ? 1 : 0)})
+              Nhận diện ({wedgeChips.length + rejectChips.length + patternChips.length + (liveCandle ? 1 : 0) + (found.elliott ? 1 : 0)})
             </PanelToggle>
             <span className={`contents pat-collapsed:hidden ${indHidden ? "[&>*]:opacity-50" : ""}`}>
             {found.elliott && (
@@ -1328,6 +1377,19 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                 ◢ {w.name} · {STATUS_VI[w.status] ?? w.status} · {w.score}đ{w.entry != null ? ` · vào ${fmt(w.entry, info.digits)} SL ${fmt(w.stop ?? 0, info.digits)}` : ""}
               </span>
             ))}
+            {rejectChips.map((r) => (
+              <span key={`${r.kind}${r.time}`}
+                title={[
+                  `EMA${auto.rejectMa} ${fmt(r.ma, info.digits)} · đỉnh/đáy chạm ${fmt(r.peak, info.digits)} lúc ${new Date(r.time * 1000).toLocaleString("vi-VN")}`,
+                  ...r.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}: ${c.detail}`),
+                  r.reasons.length ? `Điểm ${r.score}/100: ${r.reasons.join(", ")}` : `Điểm ${r.score}/100`,
+                  r.entry != null ? `Vào ${fmt(r.entry, info.digits)} · SL ${fmt(r.stop ?? 0, info.digits)} · TP 2R ${fmt(r.target ?? 0, info.digits)}` : "Chờ nến xác nhận (đóng cửa xa đỉnh ≥ 1 ATR và dưới EMA)",
+                  "Chỉ để tham khảo, không phải khuyến nghị.",
+                ].join("\n")}
+                className={`rounded border px-1.5 py-0.5 ${r.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${r.stage === "watching" ? "animate-pulse" : ""}`}>
+                ▣ {r.name}{auto.rejectMa} · {r.stage === "confirmed" ? "đã xác nhận" : "đang theo dõi"} · {r.checks.map((c) => (c.ok ? "✓" : "✗")).join("")} {r.confluence}/3 · {r.score}đ{r.entry != null ? ` · vào ${fmt(r.entry, info.digits)} SL ${fmt(r.stop ?? 0, info.digits)}` : ""}
+              </span>
+            ))}
             {patternChips.map((p) => (
               <span key={`${p.kind}${p.start}`} title={`${new Date(p.start * 1000).toLocaleString("vi-VN")} → ${new Date(p.end * 1000).toLocaleString("vi-VN")}${p.target != null ? ` · mục tiêu ${fmt(p.target, info.digits)}` : ""}`}
                 className={`rounded border px-1.5 py-0.5 ${p.bias > 0 ? "border-up/40 text-up" : p.bias < 0 ? "border-down/40 text-down" : "border-warn/40 text-warn"}`}>
@@ -1341,6 +1403,23 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
               </span>
             )}
             </span>
+          </div>
+        )}
+
+        {/* confluence checklist for Upthrust / Spring */}
+        {auto.rejects && checklist && (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 text-xs">
+            <span className={`font-semibold ${checklist.count === 3 ? (checklist.bias < 0 ? "text-down" : "text-up") : "text-foreground"}`}
+              title={`Xu hướng chính đọc trên khung ${trendSrc}. Chỉ để tham khảo, không phải khuyến nghị.`}>
+              ☑ Hợp lưu {checklist.count}/3
+            </span>
+            <span className="text-muted">{checklist.title}</span>
+            {checklist.items.map((c) => (
+              <span key={c.id} title={c.detail} className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 ${c.ok ? "border-up/40 text-up" : "border-border text-muted"}`}>
+                <span aria-hidden>{c.ok ? "✓" : "✗"}</span>{c.id === "trend" ? `${c.label} (${trendSrc})` : c.label}
+                <span className="text-muted/80">· {c.detail}</span>
+              </span>
+            ))}
           </div>
         )}
 

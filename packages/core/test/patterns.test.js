@@ -229,3 +229,90 @@ test('micro wedge on BTCUSDT 15m: rising wedge (top rising slower than a curving
   assert.equal(broken.stage, 'broken');
   assert.ok(Math.abs(broken.entry - 67041) < 1);
 });
+
+test('rejection at a slow EMA: rally into it from below, wick through, thrown back', () => {
+  // 60 bars falling 0.5 a bar (the EMA20 lags about 5 above), a 3-bar rally, a spike through the EMA that closes
+  // back under it, then a drop
+  const bars = [];
+  let c = 130;
+  for (let i = 0; i < 60; i++) { const o = c; c -= 0.5; bars.push(bar(i, o, o + 0.2, c - 0.2, c)); }
+  for (const d of [1.5, 1.5, 1.5]) { const o = c; c += d; bars.push(bar(bars.length, o, c + 0.2, o - 0.2, c)); }
+  { const o = c; bars.push(bar(bars.length, o, o + 4, o - 0.2, o - 0.3)); c = o - 0.3; }   // long upper wick
+  for (let k = 0; k < 4; k++) { const o = c; c -= 1.2; bars.push(bar(bars.length, o, o + 0.2, c - 0.2, c)); }
+  const [r] = P.maRejections(bars, { period: 20 });
+  assert.ok(r, 'found');
+  assert.equal(r.kind, 'maRejectBear');
+  assert.equal(r.i, 63);
+  assert.equal(r.stage, 'confirmed');
+  assert.ok(r.reasons.includes('Râu trên dài'), r.reasons.join());
+  assert.ok(r.reasons.some((s) => s.startsWith('Xuyên')), r.reasons.join());
+  assert.ok(r.stop > r.peak && r.target < r.entry);
+
+  const flip = bars.map((b) => ({ ...b, open: 200 - b.open, close: 200 - b.close, high: 200 - b.low, low: 200 - b.high }));
+  const [u] = P.maRejections(flip, { period: 20 });
+  assert.equal(u.kind, 'maRejectBull');
+  assert.equal(u.bias, 1);
+  assert.equal(u.stage, 'confirmed');
+  assert.ok(u.reasons.includes('Râu dưới dài'), u.reasons.join());
+  assert.ok(u.stop < u.peak && u.target > u.entry);
+});
+
+test('no rejection reading while price just trends along under the EMA', () => {
+  const bars = [];
+  let c = 130;
+  for (let i = 0; i < 120; i++) { const o = c; c -= 0.5; bars.push(bar(i, o, o + 0.2, c - 0.2, c)); }
+  assert.deepEqual(P.maRejections(bars, { period: 20 }), []);
+});
+
+/** The Upthrust bars of the test above (EMA20). */
+function upthrustBars() {
+  const bars = [];
+  let c = 130;
+  for (let i = 0; i < 60; i++) { const o = c; c -= 0.5; bars.push(bar(i, o, o + 0.2, c - 0.2, c)); }
+  for (const d of [1.5, 1.5, 1.5]) { const o = c; c += d; bars.push(bar(bars.length, o, c + 0.2, o - 0.2, c)); }
+  { const o = c; bars.push(bar(bars.length, o, o + 4, o - 0.2, o - 0.3)); c = o - 0.3; }
+  for (let k = 0; k < 4; k++) { const o = c; c -= 1.2; bars.push(bar(bars.length, o, o + 0.2, c - 0.2, c)); }
+  return bars;
+}
+
+test('upthrust carries the confluence checklist; trendOnly keeps only readings with the main trend', () => {
+  const bars = upthrustBars();
+  const down = bars.map(() => 'down'), up = bars.map(() => 'up');
+  const [r] = P.maRejections(bars, { period: 20, main: down });
+  assert.equal(r.name, 'Upthrust tại EMA');
+  assert.deepEqual(r.checks.map((c) => c.id), ['trend', 'hiddenDiv', 'ema200']);
+  assert.equal(r.checks[0].ok, true);
+  assert.equal(r.withTrend, true);
+  assert.equal(r.confluence, r.checks.filter((c) => c.ok).length);
+  assert.equal(P.maRejections(bars, { period: 20, main: up, trendOnly: true }).length, 0);
+  assert.equal(P.maRejections(bars, { period: 20, main: up })[0].withTrend, false);
+});
+
+test('hidden bearish divergence: a lower high in price with a higher RSI than the swing high before', () => {
+  // a long fall, a weak bounce to 104 (RSI still low), a drop, then a strong rally to a lower high at 102
+  const bars = path([[0, 140], [40, 100], [43, 104], [52, 90], [58, 102], [62, 99]], 0.3);
+  const ck = P.confluenceChecklist(bars.slice(0, 59), { main: bars.map(() => 'down') });
+  assert.equal(ck.bias, -1);
+  const hd = ck.items.find((x) => x.id === 'hiddenDiv');
+  assert.equal(hd.ok, true, hd.detail);
+  // a higher high is not hidden divergence
+  const higher = path([[0, 140], [40, 100], [43, 104], [52, 90], [58, 106], [62, 99]], 0.3);
+  assert.equal(P.confluenceChecklist(higher.slice(0, 59), { main: higher.map(() => 'down') }).items[1].ok, false);
+});
+
+test('main trend uses only higher-timeframe bars already closed, and falls back to the chart', () => {
+  const H4 = 4 * H;
+  const htf = Array.from({ length: 260 }, (_, k) => {
+    const c = 100 + k; return { time: T0 + k * H4, open: c - 1, high: c + 0.5, low: c - 1.5, close: c, volume: 1 };
+  });
+  const chart = Array.from({ length: 40 }, (_, k) => {
+    const c = 350; return { time: T0 + 250 * H4 + k * H, open: c, high: c + 1, low: c - 1, close: c, volume: 1 };
+  });
+  const m = P.mainTrend(chart, htf);
+  assert.equal(m.source, 'htf');
+  assert.equal(m.state.at(-1), 'up');
+  // the chart's first 3 hours sit inside 4H bar 250, still forming: they read bar 249's state
+  const at249 = P.mainTrend(chart.slice(0, 1), htf.slice(0, 250)).state[0];
+  assert.equal(m.state[0], at249);
+  assert.equal(P.mainTrend(chart, htf.slice(0, 100)).source, 'chart');
+});
