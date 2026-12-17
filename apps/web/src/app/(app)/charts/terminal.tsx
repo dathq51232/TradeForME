@@ -13,6 +13,7 @@ import { PatternAlertsButton } from "./pattern-alerts";
 import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
+import { PhaseBoard } from "./phase-board";
 import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
 import { PriceChart, crossStore, rangeStore, type ActiveIndicator, type CrossStore, type HoverLine, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
@@ -272,17 +273,20 @@ function DockRow({ items, split, onSplit, onReset }: { items: React.ReactElement
   const cols = (pct: number) => `minmax(0,${pct}fr) minmax(0,${100 - pct}fr)`;
   const pct = (px: number) => { const w = (grid.current?.clientWidth ?? 0) - 8; return w > 0 ? (px / w) * 100 : split; };
   const lo = SIZE_LIMITS.split[0], hi = SIZE_LIMITS.split[1];
+  // two columns: the first panel on the left, the others stacked on the right (under each other)
+  const right = rest.slice(1);
   const row = rest.length ? (
-    <div key="row" ref={grid} style={{ "--dock-cols": cols(split) } as React.CSSProperties} className="grid gap-2 sm:[grid-template-columns:var(--dock-cols)]">
-      {rest.map((x, k) => k === 0 && rest.length > 1 ? (
-        <div key={x.key} ref={first} className="relative min-w-0">
-          {x}
+    <div key="row" ref={grid} style={{ "--dock-cols": cols(split) } as React.CSSProperties} className="grid items-start gap-2 sm:[grid-template-columns:var(--dock-cols)]">
+      {right.length ? (
+        <div key={rest[0].key} ref={first} className="relative min-w-0">
+          {rest[0]}
           <DragHandle axis="x" edge="end" className="hidden sm:block" min={0} max={100000}
             measure={() => first.current?.getBoundingClientRect().width ?? 0}
             apply={(px) => grid.current?.style.setProperty("--dock-cols", cols(Math.min(hi, Math.max(lo, pct(px)))))}
             commit={(px) => onSplit(pct(px))} reset={onReset} />
         </div>
-      ) : <div key={x.key} className="min-w-0">{x}</div>)}
+      ) : <div key={rest[0].key} className="min-w-0">{rest[0]}</div>}
+      {right.length > 0 && <div key="right" className="grid min-w-0 gap-2">{right}</div>}
     </div>
   ) : null;
   // the RSI chart keeps its place in the panel order: before the others or after them
@@ -1334,6 +1338,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const scalpOn = auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0;
   const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
     if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, "", dockMode === "side" ? null : 240)] : [];
+    if (p.id === "phase") return [<PhaseBoard key={p.id} symbol={symbol} tf={tf} bars={bars} digits={info.digits} floating={dockMode === "float"} onPick={setTf} />];
     if (!scalpOn) return [];
     return [p.id === "scalpCard"
       ? <ScalpCard key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />
