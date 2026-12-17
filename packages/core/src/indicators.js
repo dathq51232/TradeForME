@@ -4,6 +4,7 @@
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
 import { DIVERGENCE_NAMES, divergences, layoutSegments, oscTrendlines, volumeSpikes } from "./rsi-tools.js";
+import { END_COLOR, PHASE_COLOR, PHASE_LABEL, eventText, marketPhase } from "./phase.js";
 
 const N = NaN;
 const isNum = (v) => typeof v === "number" && !Number.isNaN(v);
@@ -1974,6 +1975,57 @@ export const INDICATORS = [
     ],
     outputs: [line("value", "SAR", "#2962ff", { dots: true })],
     calc: (bars, p) => ({ value: psarOf(bars, p.start, p.inc, p.max) }),
+  },
+  {
+    // Sideways box, breakout into an up or down phase, wave end back to sideways (see phase.js).
+    id: "phase",
+    name: "Giai đoạn thị trường (Market Phase)",
+    group: "Trend",
+    overlay: true,
+    inputs: [
+      { key: "rangeLen", label: "Hộp sideway: số nến tối đa", type: "int", default: 30, min: 5 },
+      { key: "minRange", label: "Hộp sideway: số nến tối thiểu trước khi phá vỡ", type: "int", default: 5, min: 1 },
+      { key: "breakAtr", label: "Phá vỡ: đóng cửa vượt hộp (ATR)", type: "float", default: 0.25, min: 0 },
+      { key: "failAtr", label: "Phá vỡ giả: đóng cửa quay vào hộp (ATR)", type: "float", default: 1, min: 0 },
+      { key: "swing", label: "Cấu trúc: số nến mỗi bên của đỉnh/đáy swing", type: "int", default: 5, min: 1 },
+      { key: "trailAtr", label: "Hết sóng: lùi khỏi đỉnh/đáy sóng (ATR)", type: "float", default: 3, min: 0.5 },
+      { key: "stall", label: "Hết sóng: số nến không tạo đỉnh/đáy mới", type: "int", default: 20, min: 2 },
+      { key: "atrLen", label: "ATR length", type: "int", default: 14, min: 1 },
+      { key: "shade", label: "Tô nền giai đoạn", type: "select", options: ["Có", "Không"], default: "Có" },
+    ],
+    outputs: [
+      line("trailUp", "Dừng sóng tăng", PHASE_COLOR["1"], { quiet: true, lineWidth: 2, lineStyle: 2 }),
+      line("trailDown", "Dừng sóng giảm", PHASE_COLOR["-1"], { quiet: true, lineWidth: 2, lineStyle: 2 }),
+      line("boxHi", "Trần sideway", PHASE_COLOR["0"], { quiet: true, lineStyle: 1 }),
+      line("boxLo", "Đáy sideway", PHASE_COLOR["0"], { quiet: true, lineStyle: 1 }),
+    ],
+    calc: (bars, p) => {
+      const r = marketPhase(bars, p);
+      const pick = (dir) => r.trail.map((v, i) => (r.state[i] === dir ? v : N));
+      const fill = { "1": "rgba(38,166,154,0.10)", "-1": "rgba(239,83,80,0.10)", "0": "rgba(149,152,161,0.07)" };
+      const since = [];
+      const status = r.state.map((s, i) => {
+        if (!isNum(s)) return null;
+        since[i] = i > 0 && r.state[i - 1] === s ? since[i - 1] + 1 : 1;
+        return { text: `${PHASE_LABEL[String(s)]} · ${since[i]} nến`, color: PHASE_COLOR[String(s)] };
+      });
+      const markers = r.events.map((e) => {
+        const start = e.type === "breakUp" || e.type === "breakDown";
+        return start
+          ? { time: e.time, position: e.dir > 0 ? "belowBar" : "aboveBar", shape: e.dir > 0 ? "arrowUp" : "arrowDown", color: PHASE_COLOR[String(e.dir)], text: eventText(e) }
+          : { time: e.time, position: e.dir > 0 ? "aboveBar" : "belowBar", shape: "circle", color: END_COLOR, text: eventText(e) };
+      });
+      return {
+        trailUp: pick(1),
+        trailDown: pick(-1),
+        boxHi: r.boxHi,
+        boxLo: r.boxLo,
+        state: r.state,
+        status,
+        background: p.shade === "Không" ? undefined : r.state.map((s) => (isNum(s) ? fill[String(s)] : null)),
+        markers,
+      };
+    },
   },
   {
     id: "supertrend",

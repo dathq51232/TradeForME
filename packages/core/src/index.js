@@ -9,3 +9,4 @@ export * as patterns from "./patterns.js";
 export * as rsiTools from "./rsi-tools.js";
 export * as trend from "./trend.js";
 export * as elliott from "./elliott.js";
+export * as phase from "./phase.js";

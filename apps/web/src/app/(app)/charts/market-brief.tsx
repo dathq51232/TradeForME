@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { SYMBOLS } from "@qt/shared/market";
 import { trendSummary, type TrendSummary } from "@qt/core/trend";
+import { PHASE_DEFAULTS, eventText, phaseSummary, type PhaseSummary } from "@qt/core/phase";
 import { ema, rsiOf } from "@qt/core/indicators";
 import { closeLevels } from "@qt/core/patterns";
 import type { ElliottCount } from "@qt/core/elliott";
@@ -132,6 +133,8 @@ export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, ch
         <p className="text-muted/70">Tự động theo quy tắc, cập nhật theo từng giá. Chỉ để tham khảo, không phải khuyến nghị.</p>
       </section>
 
+      <PhaseCard bars={bars} digits={digits} tfLabel={tfLabel} />
+
       {checklist && <ChecklistCard c={checklist} />}
 
       <section className="grid gap-1">
@@ -166,6 +169,42 @@ export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, ch
         <p className="text-muted/70">% cạnh trend: đóng cửa so với EMA200 ngày. Bấm một mã để mở biểu đồ.</p>
       </section>
     </div>
+  );
+}
+
+const when = (t: number) => new Date(t * 1000).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+
+/**
+ * The market phase of the open chart (the "Giai đoạn thị trường" indicator with its default settings): up, down or
+ * sideways, since when, the level that would change it, and the last signal.
+ */
+function PhaseCard({ bars, digits, tfLabel }: { bars: Bar[]; digits: number; tfLabel: string }) {
+  const p: PhaseSummary | null = useMemo(() => phaseSummary(bars), [bars]);
+  if (!p) return null;
+  const tone = p.state === 1 ? "up" : p.state === -1 ? "down" : "side";
+  const buf = PHASE_DEFAULTS.breakAtr * p.atr;
+  return (
+    <section className="grid gap-1" aria-label="Giai đoạn thị trường">
+      <div className="flex items-baseline justify-between">
+        <span className="font-medium text-foreground">Giai đoạn thị trường</span>
+        <span className="text-muted/70" title="Indicator Giai đoạn thị trường, thông số mặc định, gồm cả nến đang chạy">{tfLabel}</span>
+      </div>
+      <div className={`rounded border px-2 py-1 font-medium ${tone === "up" ? "border-up/40 bg-up/10 text-up" : tone === "down" ? "border-down/40 bg-down/10 text-down" : "border-warn/40 bg-warn/10 text-warn"}`}>
+        {ARROW[tone]} {p.label} · {p.bars} nến <span className="font-normal text-muted">từ {when(p.since)}</span>
+      </div>
+      <ul className="grid gap-0.5 text-foreground/90">
+        {p.state === 0 && p.boxHi != null && p.boxLo != null ? (
+          <>
+            <li>Hộp sideway {fmt(p.boxLo, digits)} – {fmt(p.boxHi, digits)}</li>
+            <li><span className="text-up">Phá vỡ tăng</span> khi đóng cửa trên {fmt(p.boxHi + buf, digits)}, <span className="text-down">giảm</span> khi dưới {fmt(p.boxLo - buf, digits)}</li>
+          </>
+        ) : p.stop != null ? (
+          <li>Hết sóng khi đóng cửa {p.state === 1 ? "dưới" : "trên"} <span className="font-mono">{fmt(p.stop, digits)}</span>
+            <span className="text-muted"> ({(Math.abs(p.close - p.stop) / p.atr).toFixed(1)} ATR)</span></li>
+        ) : null}
+        {p.last && <li className="text-muted">Tín hiệu gần nhất: {eventText(p.last)} · {when(p.last.time)}</li>}
+      </ul>
+    </section>
   );
 }
 
