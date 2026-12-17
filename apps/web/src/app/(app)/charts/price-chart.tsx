@@ -672,6 +672,15 @@ function PriceChartView(props: Props) {
           if (target > 0 && o === def.outputs?.[0] && first) for (const lv of def.levels ?? []) first.createPriceLine({ price: lv, color: theme.border, lineStyle: 2, lineWidth: 1, axisLabelVisible: false });
         }
       }
+      // per-bar background wash (market phase): full-height columns on a hidden scale, behind the candles
+      if (Array.isArray(out.background) && (def.overlay ? !panesOnly : own > 0)) {
+        const shade = out.background as (string | null)[];
+        const bg = c.addSeries(HistogramSeries, { priceScaleId: `bg${ci}`, priceLineVisible: false, lastValueVisible: false, base: 0 }, def.overlay ? 0 : own);
+        c.priceScale(`bg${ci}`, def.overlay ? 0 : own).applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+        bg.setData(bars.flatMap((b, i) => shade[i] ? [{ time: b.time as UTCTimestamp, value: 1, color: shade[i] as string }] : [{ time: b.time as UTCTimestamp }]));
+        bg.setSeriesOrder(0);
+        extra.current.push(bg);
+      }
       const asMarkers = (list: unknown) => (Array.isArray(list) ? (list as { time: number; text?: string; color?: string }[]) : [])
         .map((m) => {
           keepTip(m.time, m.text, m.color ?? theme.text);
@@ -762,7 +771,9 @@ function PriceChartView(props: Props) {
       const v = (out[o.key] as unknown[] | undefined)?.[i];
       return isNum(v) ? [{ color: ind.styles?.[o.key]?.color ?? o.color, v }] : [];
     });
-    return { uid: ind.uid, name: def.name.replace(/\s*\(.*\)$/, ""), vals };
+    // an indicator may name the state of the bar (market phase: "Tăng · 12 nến")
+    const st = Array.isArray(out.status) ? (out.status as ({ text: string; color: string } | null)[])[i] : null;
+    return { uid: ind.uid, name: def.name.replace(/\s*\(.*\)$/, ""), vals, status: st ?? null };
   });
 
   return (
@@ -801,9 +812,10 @@ function PriceChartView(props: Props) {
             {chartType === "heikin" && <span className="text-muted">(Heikin Ashi)</span>}
             {hover == null && display.length > 0 && <BarCountdown open={display[display.length - 1].time} step={barSeconds} />}
           </div>}
-          {legendInds.filter((x) => x.vals.length).map((x) => (
+          {legendInds.filter((x) => x.vals.length || x.status).map((x) => (
             <div key={x.uid} className="flex flex-wrap gap-x-1.5 text-muted">
               <span>{x.name}</span>
+              {x.status && <span className="font-semibold" style={{ color: x.status.color }}>{x.status.text}</span>}
               {x.vals.map((v, k) => <span key={k} style={{ color: v.color }}>{fmtNum(v.v, Math.abs(v.v) >= 1000 ? 2 : Math.min(4, Math.max(2, digits)))}</span>)}
             </div>
           ))}

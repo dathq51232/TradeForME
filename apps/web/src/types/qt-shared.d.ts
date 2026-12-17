@@ -56,6 +56,30 @@ declare module "@qt/core/trend" {
   export function trendChanges(bars: Bar[], fast?: number, slow?: number): { type: "trend" | "cross" | "ema200"; id: string; dir: number; state?: TrendState }[];
 }
 
+declare module "@qt/core/phase" {
+  /** 1 up, -1 down, 0 sideways */
+  export type Phase = 1 | -1 | 0;
+  export type PhaseOptions = { swing?: number; atrLen?: number; breakAtr?: number; trailAtr?: number; stall?: number; minRange?: number; rangeLen?: number; failAtr?: number };
+  export type PhaseEvent = {
+    type: "breakUp" | "breakDown" | "endUp" | "endDown"; i: number; time: number; price: number; level: number; dir: 1 | -1;
+    reason?: "structure" | "distance" | "fakeout" | "stall"; wave?: { from: number; to: number; ext: number };
+  };
+  export type PhaseSummary = {
+    state: Phase; label: string; since: number; bars: number; close: number; stop: number | null;
+    boxHi: number | null; boxLo: number | null; atr: number; last: PhaseEvent | null;
+  };
+  export const PHASE_DEFAULTS: Required<PhaseOptions>;
+  export const PHASE_LABEL: Record<string, string>;
+  export const PHASE_COLOR: Record<string, string>;
+  export const END_REASON: Record<string, string>;
+  export function marketPhase(bars: Bar[], opts?: PhaseOptions): {
+    state: number[]; trail: number[]; boxHi: number[]; boxLo: number[]; atr: number[]; events: PhaseEvent[];
+    boxes: { from: number; to: number; hi: number; lo: number }[];
+  };
+  export function phaseSummary(bars: Bar[], opts?: PhaseOptions): PhaseSummary | null;
+  export function eventText(e: PhaseEvent): string;
+}
+
 declare module "@qt/core/elliott" {
   export type WavePoint = { i: number; time: number; price: number; label: string; provisional: boolean };
   export type ElliottCount = {

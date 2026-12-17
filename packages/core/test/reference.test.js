@@ -541,6 +541,7 @@ const REF = {
   patterns: null, // markers, not a series
   vpvr: null, // drawn by the chart, checked in the volume profile test below
   markov: null, // checked in the Markov regime test below
+  phase: null, // our own phase model, no TradingView built-in: checked in phase.test.js
   avwap: null, // checked in the anchored VWAP test below
   svp: null, // drawn by the chart, checked in the session volume profile test below
   pdhl: () => ({

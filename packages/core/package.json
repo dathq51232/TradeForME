@@ -17,7 +17,8 @@
     "./trend": "./src/trend.js",
     "./elliott": "./src/elliott.js",
     "./signal-test": "./src/signal-test.js",
-    "./scalp": "./src/scalp.js"
+    "./scalp": "./src/scalp.js",
+    "./phase": "./src/phase.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\""
