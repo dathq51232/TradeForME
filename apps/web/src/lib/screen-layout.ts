@@ -26,10 +26,13 @@ export type ScreenLayout = {
   /** the RSI chart follows the main chart's scroll and zoom (same candle spacing), or scrolls on its own */
   rsiSync: boolean;
   /** sizes in px set by dragging the borders; 0 = automatic */
-  sizes: { dock: number; rsiCol: number; rsiH: number; wl: number };
+  sizes: { dock: number; rsiCol: number; rsiH: number; wl: number; chartH: number; wlH: number; split: number };
 };
-export const SIZE_LIMITS = { dock: [240, 720], rsiCol: [220, 1000], rsiH: [140, 900], wl: [200, 480] } as const;
-export const SIZE_DEFAULT = { dock: 320, rsiCol: 420, rsiH: 0, wl: 256 };
+/** px, except `split`: the first panel's share (%) of a row of two panels under the chart */
+export const SIZE_LIMITS = { dock: [200, 900], rsiCol: [180, 1400], rsiH: [100, 1200], wl: [160, 640], chartH: [240, 2400], wlH: [100, 1000], split: [15, 85] } as const;
+export const SIZE_DEFAULT = { dock: 320, rsiCol: 420, rsiH: 0, wl: 256, chartH: 0, wlH: 0, split: 50 };
+/** sizes that are 0 until dragged (0: the layout decides) */
+const AUTO_SIZES = new Set<string>(["rsiH", "chartH", "wlH"]);
 
 export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (khi đặt trong cột panel)", scalpCard: "Thông số lệnh scalp", scalpDay: "Lệnh scalp hôm nay" };
 export const SCREEN_DEFAULT: ScreenLayout = {
@@ -39,7 +42,7 @@ export const SCREEN_DEFAULT: ScreenLayout = {
 };
 /** A dragged size kept within its limits (0 stays 0: automatic). */
 export function clampSize(k: keyof typeof SIZE_LIMITS, v: number) {
-  if (!Number.isFinite(v) || v <= 0) return k === "rsiH" ? 0 : SIZE_DEFAULT[k];
+  if (!Number.isFinite(v) || v <= 0) return AUTO_SIZES.has(k) ? 0 : SIZE_DEFAULT[k];
   return Math.round(Math.min(SIZE_LIMITS[k][1], Math.max(SIZE_LIMITS[k][0], v)));
 }
 export { SCREEN_KEY };
@@ -62,10 +65,8 @@ export function cleanScreen(raw: unknown): ScreenLayout {
     panePct: PANE_PCTS.includes(Number(s.panePct)) ? Number(s.panePct) : d.panePct,
     rsiPlace: s.rsiPlace === "own" || s.rsiPlace === "under" ? s.rsiPlace : "dock",
     rsiSync: s.rsiSync !== false,
-    sizes: {
-      dock: clampSize("dock", Number(s.sizes?.dock)), rsiCol: clampSize("rsiCol", Number(s.sizes?.rsiCol)),
-      rsiH: clampSize("rsiH", Number(s.sizes?.rsiH)), wl: clampSize("wl", Number(s.sizes?.wl)),
-    },
+    sizes: Object.fromEntries((Object.keys(SIZE_DEFAULT) as (keyof typeof SIZE_DEFAULT)[])
+      .map((k) => [k, clampSize(k, Number(s.sizes?.[k]))])) as ScreenLayout["sizes"],
   };
 }
 export { PANE_PCTS };

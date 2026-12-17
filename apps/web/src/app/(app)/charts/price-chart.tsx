@@ -22,8 +22,11 @@ export type TimedMarker = { time: number; position: "aboveBar" | "belowBar" | "i
 /** Signal texts taken off the chart, shown again when the mouse is over that bar */
 type Tip = { text: string; color: string };
 /** A shared visible range (logical bar indexes): the main chart publishes it, the docked indicator chart follows. */
-/** `width`: the publishing chart's plot width in px, so a follower can keep the same candle spacing. */
-type SharedRange = { from: number; to: number; width: number };
+/**
+ * `width`: the publishing chart's plot width in px, so a follower can keep the same candle spacing; `left`: the plot's
+ * left edge on screen, so a follower right under it can put each bar exactly under the same bar.
+ */
+type SharedRange = { from: number; to: number; width: number; left: number };
 export type RangeStore = { get: () => SharedRange | null; set: (r: SharedRange) => void; subscribe: (f: () => void) => () => void };
 export function rangeStore(): RangeStore {
   let cur: SharedRange | null = null;
@@ -48,9 +51,18 @@ export function crossStore(): CrossStore {
 /** A vertical line shown while the crosshair is on something (a scalp signal's divergence), from top to bottom. */
 export type HoverLine = { t: number; color: string; label?: string; dashed?: boolean };
 /** The part of a shared range a chart `width` px wide shows at the same candle spacing, keeping its right edge. */
-function followed(r: SharedRange, width: number) {
-  const span = r.width > 0 && width > 0 ? ((r.to - r.from) * width) / r.width : r.to - r.from;
-  return { from: r.to - Math.max(10, span), to: r.to };
+function followed(r: SharedRange, width: number, left: number) {
+  const span = r.to - r.from;
+  const sp = r.width > 0 && span > 0 ? r.width / span : 0;       // px per bar
+  if (!sp || width <= 0) return { from: r.to - Math.max(10, span), to: r.to };
+  // right under (or over) the publishing chart: the same bar at the same x on screen, whatever the price scale widths
+  const overlap = Math.min(left + width, r.left + r.width) - Math.max(left, r.left);
+  if (overlap >= 0.5 * width) {
+    const from = r.from + (left - r.left) / sp;
+    return { from, to: from + width / sp };
+  }
+  // elsewhere (a column beside it): keep the right edge, at the same spacing
+  return { from: r.to - Math.max(10, width / sp), to: r.to };
 }
 export type PriceLineSpec = { price: number; color: string; title: string; dashed?: boolean };
 export type HLine = { price: number; alert: boolean };
@@ -467,17 +479,24 @@ function PriceChartView(props: Props) {
     const c = chart.current;
     if (!c || !publishRange) return;
     const ts = c.timeScale();
-    const f = (r: { from: number; to: number } | null) => { if (r) publishRange.set({ from: r.from, to: r.to, width: ts.width() }); };
+    const f = (r: { from: number; to: number } | null) => {
+      if (r) publishRange.set({ from: r.from, to: r.to, width: ts.width(), left: host.current?.getBoundingClientRect().left ?? 0 });
+    };
+    const again = () => requestAnimationFrame(() => f(ts.getVisibleLogicalRange()));
     ts.subscribeVisibleLogicalRangeChange(f);
     f(ts.getVisibleLogicalRange());
-    return () => ts.unsubscribeVisibleLogicalRangeChange(f);
+    // a resized or moved chart (panel dragged, layout changed) tells its followers where it now is
+    const ro = new ResizeObserver(again);
+    if (host.current) ro.observe(host.current);
+    window.addEventListener("resize", again);
+    return () => { ts.unsubscribeVisibleLogicalRangeChange(f); ro.disconnect(); window.removeEventListener("resize", again); };
   }, [publishRange]);
   useEffect(() => {
     const c = chart.current;
     if (!c || !followRange) return;
     const apply = () => {
       const r = followRange.get();
-      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) c.timeScale().setVisibleLogicalRange(followed(r, c.timeScale().width()));
+      if (r && Number.isFinite(r.from) && Number.isFinite(r.to)) c.timeScale().setVisibleLogicalRange(followed(r, c.timeScale().width(), host.current?.getBoundingClientRect().left ?? 0));
     };
     apply();
     // a resized panel shows more or fewer bars at the same spacing
@@ -694,7 +713,7 @@ function PriceChartView(props: Props) {
     markers.current?.setMarkers(allMarkers.sort((a, b) => (a.time as number) - (b.time as number)));
 
     const follow = followRange?.get();
-    if (follow) c.timeScale().setVisibleLogicalRange(followed(follow, c.timeScale().width()));
+    if (follow) c.timeScale().setVisibleLogicalRange(followed(follow, c.timeScale().width(), host.current?.getBoundingClientRect().left ?? 0));
     else if (fittedFor.current !== viewKey && bars.length) {
       c.timeScale().setVisibleLogicalRange({ from: Math.max(0, bars.length - 150), to: bars.length + 12 });
       fittedFor.current = viewKey;
