@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import {
   SYMBOLS, TIMEFRAMES, quoteFromDaily, quoteFromTicker, tickerStreamUrl, spotUsdFactor, fetchSpotUsdFactor, USD_PROXY_TICKER, tfSeconds, usesFutures,
   BINANCE_SPOT_HOST, BINANCE_SPOT_STREAM, BINANCE_FUTURES_HOST, BINANCE_FUTURES_STREAM,
@@ -15,7 +15,7 @@ import { MarketBrief } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
 import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
-import { PriceChart, rangeStore, type ActiveIndicator, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
+import { PriceChart, crossStore, rangeStore, type ActiveIndicator, type CrossStore, type HoverLine, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
 import { CHART_TEMPLATES, WAVE_COLORS, layerStyleOf, zoneStyleOf, type ZoneStyle, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
 import { elliottWaves } from "@qt/core/elliott";
 import { hiddenDivScalp, scalpStats, SCALP_STATUS, type ScalpTrade } from "@qt/core/scalp";
@@ -217,6 +217,7 @@ function ScalpCard({ trades, digits, floating }: { trades: ScalpTrade[]; digits:
           ))}
           <div className="mt-0.5 flex justify-between text-muted"><span>Volume {t.volRatio.toFixed(1)}× · ATR {fmt(t.atr, digits)}</span><span>RSI {t.r1.toFixed(0)}→{t.r2.toFixed(0)}</span></div>
           {!live && <div className="text-muted">{SCALP_STATUS[t.status]}</div>}
+          <div className="mt-1 border-t border-border pt-1"><ScalpReasons t={t} digits={digits} /></div>
           <div className="whitespace-normal font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
         </div>
       )}
@@ -244,6 +245,7 @@ function ScalpDay({ trades, digits, floating }: { trades: ScalpTrade[]; digits: 
                   <tr key={x.time} title={`${x.reasons.join("\n")}\n${SCALP_STATUS[x.status]}`}>
                     <td className="pr-1 text-muted">{hhmm(x.time)}</td>
                     <td className={`pr-1 ${x.dir > 0 ? "text-up" : "text-down"}`}>{x.dir > 0 ? "Mua" : "Bán"}</td>
+                    <td className={`pr-1 ${TREND_TONE[x.trend]}`} title={x.trendNote}>{TREND_SHORT[x.trend]}</td>
                     <td className="pr-1">{fmt(x.entry, digits)}</td>
                     <td className="pr-1 text-muted">{x.status === "open" || x.status === "pending" ? "đang chạy" : x.status.toUpperCase()}</td>
                     <td className={`text-right ${(x.r ?? 0) > 0 ? "text-up" : (x.r ?? 0) < 0 ? "text-down" : "text-muted"}`}>{fmtR(x.r)}</td>
@@ -255,6 +257,53 @@ function ScalpDay({ trades, digits, floating }: { trades: ScalpTrade[]; digits: 
           {st.closed > 0 && <p className="mt-1 border-t border-border pt-1 text-muted">Thắng {st.wins} · Thua {st.losses} · TB {fmtR(st.avgR)}</p>}
         </div>
       )}
+    </div>
+  );
+}
+const TREND_SHORT = { with: "thuận", against: "ngược", flat: "—" } as const;
+const TREND_TONE = { with: "text-up", against: "text-amber-400", flat: "text-muted" } as const;
+/** Which scalp trade the bar at `t` belongs to: from its first pivot to a few bars past its signal (latest first). */
+function scalpAt(trades: ScalpTrade[], t: number, step: number) {
+  for (let k = trades.length - 1; k >= 0; k--) {
+    const x = trades[k];
+    if (t >= x.time1 - 2 * step && t <= x.time + 3 * step) return x;
+  }
+  return null;
+}
+/** Why a scalp trade was taken: the divergence, with / against the trend, the entry and its targets. */
+function ScalpReasons({ t, digits }: { t: ScalpTrade; digits: number }) {
+  return (
+    <div className="grid gap-0.5 whitespace-normal font-sans">
+      <div className="flex flex-wrap items-center gap-1">
+        <span className={`rounded px-1 font-medium text-white ${t.dir > 0 ? "bg-up" : "bg-down"}`}>{t.dir > 0 ? "MUA" : "BÁN"}</span>
+        <span className={`rounded border px-1 ${t.trend === "with" ? "border-up/50 text-up" : t.trend === "against" ? "border-amber-400/60 text-amber-400" : "border-border text-muted"}`}>
+          {t.trend === "with" ? "Thuận xu hướng" : t.trend === "against" ? "Ngược xu hướng" : "Không rõ xu hướng"}
+        </span>
+        <span className="text-muted">{t.dir > 0 ? "Hội tụ ẩn" : "Phân kỳ ẩn"}</span>
+      </div>
+      <ul className="list-disc pl-4 text-muted">
+        {t.reasons.map((r) => <li key={r}>{r}</li>)}
+      </ul>
+      <div className="font-mono">
+        Vào {fmt(t.entry, digits)}{t.entryType === "limit" ? " (chờ)" : ""} · <span className="text-down">SL {fmt(t.sl, digits)}</span>
+        {t.tps.map((p, k) => <span key={k} className="text-up"> · TP{k + 1} {fmt(p, digits)}</span>)}
+      </div>
+    </div>
+  );
+}
+/** The scalp trade under the crosshair, over the chart: why it was taken and how it went. */
+function ScalpHoverCard({ cross, trades, step, digits }: { cross: CrossStore; trades: ScalpTrade[]; step: number; digits: number }) {
+  const p = useSyncExternalStore(cross.subscribe, cross.get, () => null);
+  const t = p ? scalpAt(trades, p.time, step) : null;
+  if (!t) return null;
+  const when = (s: number) => new Date(s * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" });
+  return (
+    <div className={`${PANEL_BOX} pointer-events-none! absolute left-1/2 top-8 z-20 w-[min(26rem,90%)] -translate-x-1/2 px-2 py-1.5`}>
+      <div className="mb-1 flex justify-between gap-2">
+        <span className={`font-medium ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.name} · tín hiệu {when(t.time)}</span>
+        <span className="text-muted">{SCALP_STATUS[t.status]} {t.r != null ? fmtR(t.r) : ""}</span>
+      </div>
+      <ScalpReasons t={t} digits={digits} />
     </div>
   );
 }
@@ -686,6 +735,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const chartApi = useRef<ChartHandle>(null);
   // the main chart's visible range, followed by the docked RSI / indicator chart
   const [chartRange] = useState(rangeStore);
+  const [cross] = useState(crossStore);
   const dockRef = useRef<HTMLDivElement>(null);
   const rsiColRef = useRef<HTMLDivElement>(null);
   const rsiBoxRef = useRef<HTMLDivElement>(null);
@@ -1137,6 +1187,21 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       },
     };
   }, [found, info.digits, auto.waveColor, auto.styles, auto.rejectMa]);
+  // the scalp signal under the crosshair: vertical lines through its two pivots and the signal bar, on the price chart
+  // and the RSI chart alike, so a divergence on RSI lines up straight with its candles
+  const scalpTrades = found.scalp;
+  const scalpStep = tfSeconds(tf);
+  const scalpLines = useCallback((time: number): HoverLine[] => {
+    const t = indHidden ? null : scalpAt(scalpTrades, time, scalpStep);
+    if (!t) return [];
+    const col = t.dir > 0 ? COLORS.up : COLORS.down;
+    const piv = t.dir > 0 ? "Đáy" : "Đỉnh";
+    return [
+      { t: t.time1, color: col, label: `${piv} 1 · RSI ${t.r1.toFixed(0)}`, dashed: true },
+      { t: t.divTime, color: col, label: `${piv} 2 · RSI ${t.r2.toFixed(0)}`, dashed: true },
+      { t: t.time, color: COLORS.accent, label: `${t.dir > 0 ? "Mua" : "Bán"} ${fmt(t.entry, info.digits)} · ${TREND_SHORT[t.trend]} xu hướng` },
+    ];
+  }, [scalpTrades, scalpStep, indHidden, info.digits]);
   // the running scalp trade on the price scale, next to the account's own positions
   const scalpLast = found.scalp.length ? found.scalp[found.scalp.length - 1] : null;
   const scalpLive = scalpLast && (scalpLast.status === "open" || scalpLast.status === "pending") ? scalpLast : null;
@@ -1212,7 +1277,8 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       chartType={view.type} scaleMode="normal" magnet={false} style={{ ...view.style, volume: false }}
       hlines={NO_HLINES} shapes={NO_SHAPES} hidden={false} selected={null} events={NO_EVENTS} auto={NO_AUTO} tradeMarkers={NO_MARKERS} tradeLines={NO_LINES} patternText={!textHidden}
       tool={null} onAddLine={noop} onAddShape={noop} onSelect={noop} onChangeShape={noop} viewKey={`${key}:rsi:${screen.rsiSync}`}
-      live={live} liveKey={streamKey} paneMode="panes" followRange={screen.rsiSync ? chartRange : undefined} />
+      live={live} liveKey={streamKey} paneMode="panes" followRange={screen.rsiSync ? chartRange : undefined}
+      crosshair={cross} crossId="rsi" hoverLines={auto.scalp ? scalpLines : undefined} />
   );
   // a height dragged on the RSI box (bottom border); 0 = it fills what the column leaves
   const rsiBox = (k: string, cls: string, autoH: number | null) => (
@@ -1780,11 +1846,13 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         {rsiOwnSide && screen.dockSide === "left" && rsiOwn}
         <div className="relative h-[65vh] min-h-[420px] min-w-0 flex-1 lg:h-auto">
           <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} paneMode={rsiMode === "under" ? "all" : "price"} publishRange={chartRange}
+            crosshair={cross} crossId="main" hoverLines={auto.scalp ? scalpLines : undefined}
             chartType={view.type} scaleMode={view.scale} magnet={view.magnet} style={view.style}
             hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={allLines} patternText={!textHidden} panePct={screen.panePct}
             tool={tool} onAddLine={addLine} onAddShape={addShape} onSelect={setSelected} onChangeShape={changeShape} viewKey={key}
             live={live} liveKey={streamKey} htf={htf} />
           {dockMode === "float" && dockPanels}
+          {auto.scalp && !indHidden && <ScalpHoverCard cross={cross} trades={scalpTrades} step={scalpStep} digits={info.digits} />}
           {loading && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm text-muted">Đang tải {symbol}…</div>}
           {!loading && data?.error && (
             <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-down">{data.error}</div>
