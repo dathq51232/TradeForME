@@ -260,6 +260,35 @@ function ScalpDay({ trades, digits, floating }: { trades: ScalpTrade[]; digits: 
     </div>
   );
 }
+/**
+ * The chart's panels in a row under it: a full-width panel (the RSI chart) on its own line, the others two by two,
+ * split by a border that can be dragged (the first one's share of the row, saved as %).
+ */
+function DockRow({ items, split, onSplit, onReset }: { items: React.ReactElement[]; split: number; onSplit: (pct: number) => void; onReset: () => void }) {
+  const grid = useRef<HTMLDivElement>(null);
+  const first = useRef<HTMLDivElement>(null);
+  const wide = items.filter((x) => x.key === "rsi");
+  const rest = items.filter((x) => x.key !== "rsi");
+  const cols = (pct: number) => `minmax(0,${pct}fr) minmax(0,${100 - pct}fr)`;
+  const pct = (px: number) => { const w = (grid.current?.clientWidth ?? 0) - 8; return w > 0 ? (px / w) * 100 : split; };
+  const lo = SIZE_LIMITS.split[0], hi = SIZE_LIMITS.split[1];
+  const row = rest.length ? (
+    <div key="row" ref={grid} style={{ "--dock-cols": cols(split) } as React.CSSProperties} className="grid gap-2 sm:[grid-template-columns:var(--dock-cols)]">
+      {rest.map((x, k) => k === 0 && rest.length > 1 ? (
+        <div key={x.key} ref={first} className="relative min-w-0">
+          {x}
+          <DragHandle axis="x" edge="end" className="hidden sm:block" min={0} max={100000}
+            measure={() => first.current?.getBoundingClientRect().width ?? 0}
+            apply={(px) => grid.current?.style.setProperty("--dock-cols", cols(Math.min(hi, Math.max(lo, pct(px)))))}
+            commit={(px) => onSplit(pct(px))} reset={onReset} />
+        </div>
+      ) : <div key={x.key} className="min-w-0">{x}</div>)}
+    </div>
+  ) : null;
+  // the RSI chart keeps its place in the panel order: before the others or after them
+  const rsiFirst = items[0]?.key === "rsi";
+  return <div className="grid gap-2 border-t border-border p-2">{rsiFirst ? [...wide, row] : [row, ...wide]}</div>;
+}
 const TREND_SHORT = { with: "thuận", against: "ngược", flat: "—" } as const;
 const TREND_TONE = { with: "text-up", against: "text-amber-400", flat: "text-muted" } as const;
 /** Which scalp trade the bar at `t` belongs to: from its first pivot to a few bars past its signal (latest first). */
@@ -740,6 +769,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const rsiColRef = useRef<HTMLDivElement>(null);
   const rsiBoxRef = useRef<HTMLDivElement>(null);
   const wlRef = useRef<HTMLElement>(null);
+  const chartRowRef = useRef<HTMLDivElement>(null);
   const shell = useRef<HTMLElement>(null);
   const history = useRef<Record<string, { hlines: number[]; shapes: Shape[] }[]>>({});
   const info = SYMBOLS[symbol];
@@ -1272,6 +1302,19 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const sz = screen.sizes;
   const setSize = (k: keyof typeof sz, v: number) => saveScreen({ ...screen, sizes: { ...sz, [k]: clampSize(k, v) } });
   const resetSize = (k: keyof typeof sz) => saveScreen({ ...screen, sizes: { ...sz, [k]: SIZE_DEFAULT[k] } });
+  // drag handles on both ends of a panel (left and right, or top and bottom): either one resizes it, free between
+  // the size limits; the panel is sized directly while dragging and saved on release
+  const edges = (k: Exclude<keyof typeof sz, "split">, axis: "x" | "y", el: RefObject<HTMLElement | null>, apply: (e: HTMLElement, px: number) => void,
+    o: { sides?: ("start" | "end")[]; inside?: boolean; className?: string } = {}) =>
+    (o.sides ?? ["start", "end"]).map((edge) => (
+      <DragHandle key={edge} axis={axis} edge={edge} inside={o.inside} className={o.className}
+        min={SIZE_LIMITS[k][0]} max={SIZE_LIMITS[k][1]}
+        measure={() => { const r = el.current?.getBoundingClientRect(); return r ? Math.round(axis === "x" ? r.width : r.height) : SIZE_LIMITS[k][0]; }}
+        apply={(px) => { if (el.current) apply(el.current, px); }}
+        commit={(px) => setSize(k, px)} reset={() => resetSize(k)} />
+    ));
+  const setW = (e: HTMLElement, px: number) => { e.style.width = `${px}px`; };
+  const setH = (e: HTMLElement, px: number) => { e.style.height = `${px}px`; e.style.flex = "none"; };
   const rsiChart = (
     <PriceChart bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators}
       chartType={view.type} scaleMode="normal" magnet={false} style={{ ...view.style, volume: false }}
@@ -1280,27 +1323,22 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       live={live} liveKey={streamKey} paneMode="panes" followRange={screen.rsiSync ? chartRange : undefined}
       crosshair={cross} crossId="rsi" hoverLines={auto.scalp ? scalpLines : undefined} />
   );
-  // a height dragged on the RSI box (bottom border); 0 = it fills what the column leaves
+  // a height dragged on the RSI box (top or bottom border); 0 = it fills what the column leaves
   const rsiBox = (k: string, cls: string, autoH: number | null) => (
-    <div key={k} ref={rsiBoxRef} style={sz.rsiH ? { height: sz.rsiH } : autoH ? { height: autoH } : undefined}
+    <div key={k} ref={rsiBoxRef} style={sz.rsiH ? { height: sz.rsiH, flex: "none" } : autoH ? { height: autoH } : undefined}
       className={`relative shrink-0 rounded-md border border-border ${sz.rsiH || autoH ? "" : "min-h-[220px] flex-1"} ${cls}`}>
       <div className="absolute inset-0 overflow-hidden rounded-md">{rsiChart}</div>
-      <DragHandle axis="y" edge="end" min={SIZE_LIMITS.rsiH[0]} max={SIZE_LIMITS.rsiH[1]}
-        measure={() => rsiBoxRef.current?.getBoundingClientRect().height ?? 240}
-        apply={(px) => { const el = rsiBoxRef.current; if (el) { el.style.height = `${px}px`; el.style.flex = "none"; } }}
-        commit={(px) => setSize("rsiH", px)} reset={() => { const el = rsiBoxRef.current; if (el) { el.style.height = ""; el.style.flex = ""; } resetSize("rsiH"); }} />
+      {edges("rsiH", "y", rsiBoxRef, setH)}
     </div>
   );
   const scalpOn = auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0;
   const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
-    if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, dockMode === "side" ? "" : "sm:col-span-2", dockMode === "side" ? null : 240)] : [];
+    if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, "", dockMode === "side" ? null : 240)] : [];
     if (!scalpOn) return [];
     return [p.id === "scalpCard"
       ? <ScalpCard key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />
       : <ScalpDay key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />];
   });
-  // the border a side column is dragged by faces the chart
-  const sideEdge = screen.dockSide === "left" ? "end" : "start";
   const dockPanels = !dockItems.length ? null
     : dockMode === "float" ? <>{dockItems}</>
     : dockMode === "side"
@@ -1308,36 +1346,26 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         <div ref={dockRef} style={{ width: sz.dock }} className={`relative shrink-0 border-border bg-background ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
           {/* the column scrolls within the chart's height, never stretching the row */}
           <div className="absolute inset-0 flex flex-col gap-2 overflow-y-auto p-2">{dockItems}</div>
-          <DragHandle axis="x" edge={sideEdge} min={SIZE_LIMITS.dock[0]} max={SIZE_LIMITS.dock[1]}
-            measure={() => dockRef.current?.getBoundingClientRect().width ?? sz.dock}
-            apply={(px) => { if (dockRef.current) dockRef.current.style.width = `${px}px`; }}
-            commit={(px) => setSize("dock", px)} reset={() => resetSize("dock")} />
+          {edges("dock", "x", dockRef, setW)}
         </div>
       )
-      : <div className="grid gap-2 border-t border-border p-2 sm:grid-cols-2">{dockItems}</div>;
+      : <DockRow items={dockItems} split={sz.split} onSplit={(v) => setSize("split", v)} onReset={() => resetSize("split")} />;
   // RSI standing on its own: a full-height column beside the chart (landscape) or a full-width row under it
   const rsiOwnSide = rsiMode === "own" && dockMode === "side";
   const rsiOwn = rsiMode !== "own" ? null : rsiOwnSide ? (
     <div ref={rsiColRef} style={{ width: sz.rsiCol }} className={`relative shrink-0 border-border bg-background p-1 ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
       <div className="absolute inset-1 overflow-hidden rounded-md border border-border">{rsiChart}</div>
-      <DragHandle axis="x" edge={sideEdge} min={SIZE_LIMITS.rsiCol[0]} max={SIZE_LIMITS.rsiCol[1]}
-        measure={() => rsiColRef.current?.getBoundingClientRect().width ?? sz.rsiCol}
-        apply={(px) => { if (rsiColRef.current) rsiColRef.current.style.width = `${px}px`; }}
-        commit={(px) => setSize("rsiCol", px)} reset={() => resetSize("rsiCol")} />
+      {edges("rsiCol", "x", rsiColRef, setW)}
     </div>
   ) : <div className="border-t border-border p-2">{rsiBox("rsiOwn", "", 260)}</div>;
 
   return (
     <div className="-m-4 flex min-h-[calc(100vh-7rem)] flex-col lg:-m-6 lg:flex-row wlpos-bottom:lg:flex-col">
       {/* Watchlist: on the right on wide screens (on top on phones); collapses to a thin strip */}
-      <aside ref={wlRef} style={{ "--wl-w": `${sz.wl}px` } as React.CSSProperties} className="relative order-first border-b border-border bg-panel lg:order-last lg:w-[var(--wl-w)] lg:shrink-0 lg:border-b-0 lg:border-l wl-collapsed:lg:w-10 wlpos-left:lg:order-first wlpos-left:lg:border-l-0 wlpos-left:lg:border-r wlpos-bottom:lg:w-full! wlpos-bottom:lg:max-h-[40vh] wlpos-bottom:lg:border-l-0 wlpos-bottom:lg:border-t">
-        <DragHandle axis="x" edge="start" inside className="hidden lg:block wlpos-left:lg:hidden wlpos-bottom:lg:hidden wl-collapsed:lg:hidden"
-          min={SIZE_LIMITS.wl[0]} max={SIZE_LIMITS.wl[1]} measure={() => wlRef.current?.getBoundingClientRect().width ?? sz.wl}
-          apply={(px) => wlRef.current?.style.setProperty("--wl-w", `${px}px`)} commit={(px) => setSize("wl", px)} reset={() => resetSize("wl")} />
-        <DragHandle axis="x" edge="end" inside className="hidden wlpos-left:lg:block wl-collapsed:lg:hidden!"
-          min={SIZE_LIMITS.wl[0]} max={SIZE_LIMITS.wl[1]} measure={() => wlRef.current?.getBoundingClientRect().width ?? sz.wl}
-          apply={(px) => wlRef.current?.style.setProperty("--wl-w", `${px}px`)} commit={(px) => setSize("wl", px)} reset={() => resetSize("wl")} />
-        <div className="lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto wlpos-bottom:lg:max-h-[40vh]">
+      <aside ref={wlRef} style={{ "--wl-w": `${sz.wl}px`, ...(sz.wlH ? { "--wl-h": `${sz.wlH}px` } : {}) } as React.CSSProperties} className="relative order-first border-b border-border bg-panel lg:order-last lg:w-[var(--wl-w)] lg:shrink-0 lg:border-b-0 lg:border-l wl-collapsed:lg:w-10 wlpos-left:lg:order-first wlpos-left:lg:border-l-0 wlpos-left:lg:border-r wlpos-bottom:lg:w-full! wlpos-bottom:lg:h-(--wl-h) wlpos-bottom:lg:max-h-[var(--wl-h,40vh)] wlpos-bottom:lg:border-l-0 wlpos-bottom:lg:border-t">
+        {edges("wl", "x", wlRef, (e, px) => e.style.setProperty("--wl-w", `${px}px`), { inside: true, className: "hidden lg:block wlpos-bottom:lg:hidden wl-collapsed:lg:hidden!" })}
+        {edges("wlH", "y", wlRef, (e, px) => e.style.setProperty("--wl-h", `${px}px`), { sides: ["start"], inside: true, className: "hidden wlpos-bottom:lg:block wl-collapsed:lg:hidden!" })}
+        <div className="lg:max-h-[calc(100vh-4rem)] lg:overflow-y-auto wlpos-bottom:lg:h-full wlpos-bottom:lg:max-h-[var(--wl-h,40vh)]">
         <div className="flex items-center gap-2 px-3 py-2 text-xs text-muted wl-collapsed:lg:justify-center wl-collapsed:lg:px-0">
           <PanelToggle panel="wl" title="Thu gọn / mở rộng watchlist"
             className="rounded px-2 py-1 text-sm leading-none hover:bg-panel-2 hover:text-foreground">
@@ -1841,10 +1869,12 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           </div>
         )}
 
-        <div className={`flex lg:min-h-0 lg:flex-1 ${dockMode === "side" ? "flex-row" : "flex-col lg:flex-row"}`}>
+        <div ref={chartRowRef} style={sz.chartH ? { height: sz.chartH, flex: "none" } : undefined}
+          className={`relative flex lg:min-h-0 lg:flex-1 ${dockMode === "side" ? "flex-row" : "flex-col lg:flex-row"}`}>
+        {edges("chartH", "y", chartRowRef, setH)}
         {dockMode === "side" && screen.dockSide === "left" && dockPanels}
         {rsiOwnSide && screen.dockSide === "left" && rsiOwn}
-        <div className="relative h-[65vh] min-h-[420px] min-w-0 flex-1 lg:h-auto">
+        <div className={`relative min-w-0 flex-1 ${sz.chartH ? "min-h-0" : "h-[65vh] min-h-[420px] lg:h-auto"}`}>
           <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} paneMode={rsiMode === "under" ? "all" : "price"} publishRange={chartRange}
             crosshair={cross} crossId="main" hoverLines={auto.scalp ? scalpLines : undefined}
             chartType={view.type} scaleMode={view.scale} magnet={view.magnet} style={view.style}
