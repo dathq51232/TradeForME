@@ -25,7 +25,7 @@ export const SCALP_STATUS = {
  *   buys with EMA50 over EMA200 and sells under it, "main" uses `main` (the higher timeframe's trend per bar);
  *   expiry: bars a limit entry waits; maxHold: bars a trade may last; maxRiskAtr: wider stops are skipped
  * @returns {{ dir: 1|-1, name: string, i1: number, i2: number, p1: number, p2: number, r1: number, r2: number,
- *   divTime: number, i: number, time: number, entryType: "market"|"limit", entry: number, sl: number, tps: number[],
+ *   divTime: number, time1: number, trend: "with"|"against"|"flat", trendNote: string, i: number, time: number, entryType: "market"|"limit", entry: number, sl: number, tps: number[],
  *   tpSource: ("level"|"swing"|"R")[], atr: number, volRatio: number, risk: number, reasons: string[],
  *   status: keyof typeof SCALP_STATUS, fillTime: number|null, exitTime: number|null, hits: number, r: number|null }[]} oldest first
  */
@@ -50,6 +50,14 @@ export function hiddenDivScalp(bars, opts = {}) {
     if (!finite(a) || a <= 0) continue;
     if (trend === "ema" && finite(e200[s]) && (dir > 0 ? !(e50[s] > e200[s]) : !(e50[s] < e200[s]))) continue;
     if (trend === "main" && main && main[s] !== (dir > 0 ? "up" : "down")) continue;
+    // with or against the trend, read the same way the filter does ("main" when given, else EMA50 against EMA200),
+    // so a trade let through with the filter off still says which side it is on
+    let up = null, basis;
+    if (main && main[s]) { up = main[s] === "up" ? true : main[s] === "down" ? false : null; basis = `xu hướng chính ${up == null ? "đi ngang" : up ? "tăng" : "giảm"}`; }
+    else if (finite(e50[s]) && finite(e200[s])) { up = e50[s] > e200[s]; basis = `EMA50 ${up ? "trên" : "dưới"} EMA200`; }
+    else basis = "chưa đủ nến cho EMA200";
+    const tr = up == null ? "flat" : up === dir > 0 ? "with" : "against";
+    const trendNote = `${tr === "with" ? "Thuận xu hướng" : tr === "against" ? "Ngược xu hướng" : "Không rõ xu hướng"} (${basis})`;
 
     // the swing of the moment: volume from the divergence's end to the signal against the 20 bars before it
     let vmax = 0, vs = 0, vn = 0;
@@ -57,7 +65,12 @@ export function hiddenDivScalp(bars, opts = {}) {
     for (let k = Math.max(0, d.i2 - 20); k < d.i2; k++) { vs += bars[k].volume || 0; vn++; }
     const volRatio = vn && vs > 0 ? vmax / (vs / vn) : 1;
     const kv = clamp(volRatio, 0.7, 2.5);
-    const reasons = [`${d.name}: giá ${dir > 0 ? "đáy cao hơn" : "đỉnh thấp hơn"}, RSI ${d.r1.toFixed(0)} → ${d.r2.toFixed(0)}`];
+    const reasons = [
+      dir > 0
+        ? `${d.name} (RSI): giá đáy sau cao hơn đáy trước, RSI đáy sau thấp hơn (${d.r1.toFixed(0)} → ${d.r2.toFixed(0)}): lực bán yếu, xu hướng tăng tiếp diễn`
+        : `${d.name} (RSI): giá đỉnh sau thấp hơn đỉnh trước, RSI đỉnh sau cao hơn (${d.r1.toFixed(0)} → ${d.r2.toFixed(0)}): lực mua yếu, xu hướng giảm tiếp diễn`,
+      trendNote,
+    ];
     // the stop sits past the divergence's extreme, with more room when volume (and so the swing) is bigger
     const sl = d.p2 - dir * (0.15 + 0.1 * kv) * a;
     // a volume spike leaves a wide bar: wait for a pullback (limit) instead of chasing its close
@@ -100,7 +113,7 @@ export function hiddenDivScalp(bars, opts = {}) {
     }
 
     const t = { dir, name: dir > 0 ? SCALP_NAMES.buy : SCALP_NAMES.sell, i1: d.i1, i2: d.i2, p1: d.p1, p2: d.p2, r1: d.r1, r2: d.r2,
-      divTime: bars[d.i2].time, i: s, time: bars[s].time, entryType, entry, sl: stop, tps, tpSource: src, atr: a, volRatio, risk, reasons,
+      divTime: bars[d.i2].time, time1: bars[d.i1].time, trend: tr, trendNote, i: s, time: bars[s].time, entryType, entry, sl: stop, tps, tpSource: src, atr: a, volRatio, risk, reasons,
       status: "pending", fillTime: null, exitTime: null, hits: 0, r: null };
     busyUntil = follow(bars, t, { expiry, maxHold });
     out.push(t);

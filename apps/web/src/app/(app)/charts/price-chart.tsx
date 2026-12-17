@@ -30,6 +30,23 @@ export function rangeStore(): RangeStore {
   const fs = new Set<() => void>();
   return { get: () => cur, set: (r) => { cur = r; fs.forEach((f) => f()); }, subscribe: (f) => { fs.add(f); return () => { fs.delete(f); }; } };
 }
+/**
+ * The bar under the mouse, shared by the charts of one screen (the main chart and the RSI chart): each draws its
+ * crosshair there, so a point on RSI lines up straight with its candle. `from` names the chart the mouse is on.
+ */
+export type CrossPoint = { time: number; from: string } | null;
+export type CrossStore = { get: () => CrossPoint; set: (p: CrossPoint) => void; subscribe: (f: () => void) => () => void };
+export function crossStore(): CrossStore {
+  let cur: CrossPoint = null;
+  const fs = new Set<() => void>();
+  return {
+    get: () => cur,
+    set: (p) => { if (p?.time === cur?.time && p?.from === cur?.from) return; cur = p; fs.forEach((f) => f()); },
+    subscribe: (f) => { fs.add(f); return () => { fs.delete(f); }; },
+  };
+}
+/** A vertical line shown while the crosshair is on something (a scalp signal's divergence), from top to bottom. */
+export type HoverLine = { t: number; color: string; label?: string; dashed?: boolean };
 /** The part of a shared range a chart `width` px wide shows at the same candle spacing, keeping its right edge. */
 function followed(r: SharedRange, width: number) {
   const span = r.width > 0 && width > 0 ? ((r.to - r.from) * width) / r.width : r.to - r.from;
@@ -139,6 +156,11 @@ type Props = {
   publishRange?: RangeStore;
   /** a "panes" chart keeps the right edge and the candle spacing of this range (its own width shows more or fewer bars) */
   followRange?: RangeStore;
+  /** the shared crosshair (see crossStore) and this chart's name in it */
+  crosshair?: CrossStore;
+  crossId?: string;
+  /** vertical lines to draw for the bar under the crosshair (on this chart or the other one) */
+  hoverLines?: (time: number) => HoverLine[];
   /** false: signal texts are dropped (pattern names, targets, indicator marker texts such as "Vol ×2.9"); arrows, dots and lines stay */
   patternText?: boolean;
   tool: Tool;
@@ -166,7 +188,7 @@ export function PriceChart({ live: liveStore = NO_LIVE, liveKey = "", ...rest }:
 }
 
 function PriceChartView(props: Props) {
-  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0, paneMode = "all", publishRange, followRange } = props;
+  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0, paneMode = "all", publishRange, followRange, crosshair } = props;
   const panesOnly = paneMode === "panes";
   const paneFor = useRef("");
   const host = useRef<HTMLDivElement>(null);
@@ -185,6 +207,9 @@ function PriceChartView(props: Props) {
   const live = useRef(props);
   useEffect(() => { live.current = props; });
   const [hover, setHover] = useState<number | null>(null);
+  const [vlines, setVlines] = useState<{ x: number; l: HoverLine }[]>([]);
+  // the mouse is over this chart (it then writes the shared crosshair; otherwise it follows it)
+  const over = useRef(false);
   // hidden signal texts by bar time; the hover box only re-renders when the bar under the mouse changes
   const tipsAt = useRef(new Map<number, Tip[]>());
   const [tip, setTip] = useState<{ time: number; x: number; y: number; items: Tip[] } | null>(null);
@@ -284,6 +309,8 @@ function PriceChartView(props: Props) {
       // legend follows the crosshair; off the chart it shows the last bar
       const i = p.logical == null || !p.point ? null : Math.round(p.logical);
       setHover(i != null && i >= 0 && i < bs.length ? i : null);
+      const { crosshair: cross, crossId: me = "chart" } = live.current;
+      if (cross && over.current) cross.set(i != null && i >= 0 && i < bs.length ? { time: bs[i].time, from: me } : null);
       // thin bars are hard to hit: take the nearest bar with a hidden text within ~8px of the mouse
       let at: number | null = null;
       if (i != null && p.point && tipsAt.current.size) {
@@ -389,6 +416,53 @@ function PriceChartView(props: Props) {
     const own = !(panesOnly && followRange);
     c.applyOptions({ handleScroll: own, handleScale: own });
   }, [panesOnly, chartType, followRange]);
+  // the shared crosshair: written while the mouse is here, followed while it is on the other chart; and the
+  // vertical lines for the bar under it, kept in place while the view scrolls
+  useEffect(() => {
+    const c = chart.current, el = host.current;
+    if (!c || !el) return;
+    const enter = () => { over.current = true; };
+    const leave = () => {
+      over.current = false;
+      const cross = live.current.crosshair;
+      if (cross && cross.get()?.from === (live.current.crossId ?? "chart")) cross.set(null);
+      if (!cross) setVlines([]);
+    };
+    el.addEventListener("pointerenter", enter);
+    el.addEventListener("pointerleave", leave);
+    const place = () => {
+      const { hoverLines: f, crosshair: cross } = live.current;
+      const p = cross?.get();
+      if (!f || !p) { setVlines((v) => (v.length ? [] : v)); return; }
+      const ts = c.timeScale();
+      const next = f(p.time).flatMap((l) => {
+        const x = ts.timeToCoordinate(l.t as Time);
+        return x == null ? [] : [{ x, l }];
+      });
+      setVlines((v) => (v.length === next.length && v.every((a, k) => a.x === next[k].x && a.l === next[k].l) ? v : next));
+    };
+    const follow = () => {
+      const { crosshair: cross, crossId: me = "chart", bars: bs } = live.current;
+      const p = cross?.get();
+      if (p && p.from !== me) {
+        const s = main.current;
+        const b = bs.find((x) => x.time === p.time);
+        if (s && b) c.setCrosshairPosition(b.close, p.time as Time, s);
+        else c.clearCrosshairPosition();
+      } else if (!p && !over.current) c.clearCrosshairPosition();
+      place();
+    };
+    const off = crosshair?.subscribe(follow);
+    const ts = c.timeScale();
+    ts.subscribeVisibleLogicalRangeChange(place);
+    return () => {
+      off?.();
+      ts.unsubscribeVisibleLogicalRangeChange(place);
+      el.removeEventListener("pointerenter", enter);
+      el.removeEventListener("pointerleave", leave);
+    };
+  }, [crosshair]);
+
   useEffect(() => {
     const c = chart.current;
     if (!c || !publishRange) return;
@@ -675,6 +749,13 @@ function PriceChartView(props: Props) {
   return (
     <>
       <div ref={host} className={`absolute inset-0 ${tool ? "cursor-crosshair" : ""}`} />
+      {vlines.map(({ x, l }) => (
+        <div key={`${l.t}:${l.label}`} aria-hidden className="pointer-events-none absolute top-0 bottom-7 z-10" style={{ left: Math.round(x), borderLeft: `1px ${l.dashed ? "dashed" : "solid"} ${l.color}` }}>
+          {l.label && !panesOnly && (
+            <span className="absolute top-14 left-1 whitespace-nowrap rounded px-1 text-[10px] leading-4 text-white" style={{ background: l.color }}>{l.label}</span>
+          )}
+        </div>
+      ))}
       {tip && !patternText && (
         <div role="tooltip" className="pointer-events-none absolute z-20 grid max-w-64 gap-0.5 rounded border border-border bg-panel/95 px-2 py-1 text-[11px] leading-4 shadow-xl"
           style={{ left: tip.x + 14, top: Math.max(4, tip.y - 12 - tip.items.length * 16) }}>

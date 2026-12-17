@@ -161,6 +161,7 @@ declare module "@qt/core/scalp" {
   export type ScalpStatus = "pending" | "open" | "tp1" | "tp2" | "tp3" | "sl" | "cancelled" | "timeout";
   export type ScalpTrade = {
     dir: 1 | -1; name: string; i1: number; i2: number; p1: number; p2: number; r1: number; r2: number; divTime: number;
+    /** the divergence's first pivot; with / against the trend at the signal and why */ time1: number; trend: "with" | "against" | "flat"; trendNote: string;
     i: number; time: number; entryType: "market" | "limit"; entry: number; sl: number; tps: number[]; tpSource: ("level" | "swing" | "R")[];
     atr: number; volRatio: number; risk: number; reasons: string[]; status: ScalpStatus; fillTime: number | null; exitTime: number | null;
     hits: number; r: number | null;
