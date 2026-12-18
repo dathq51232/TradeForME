@@ -19,7 +19,9 @@ import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState 
 import { PriceChart, crossStore, rangeStore, type ActiveIndicator, type CrossStore, type HoverLine, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
 import { CHART_TEMPLATES, WAVE_COLORS, layerStyleOf, zoneStyleOf, type ZoneStyle, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
 import { elliottWaves } from "@qt/core/elliott";
-import { hiddenDivScalp, scalpStats, SCALP_STATUS, type ScalpTrade } from "@qt/core/scalp";
+import { hiddenDivScalp, positionSize, scalpStats, SCALP_STATUS, WIDE_ATR, type ScalpTrade } from "@qt/core/scalp";
+import { contractOf, sizingOn, useRiskSettings, type RiskSettings } from "@/lib/risk-settings";
+import { RiskForm, ScalpBoard } from "./scalp-board";
 import { candlestickPatterns, chartPatterns, closeLevels, confluenceChecklist, mainTrend, maRejections, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
 import type { TradesResponse } from "@/app/api/trades/route";
 import type { CalendarEvent } from "@/app/api/calendar/route";
@@ -188,76 +190,125 @@ function ZoneStyleControls({ value, onChange }: { value: ZoneStyle; onChange: (z
     </div>
   );
 }
-/**
- * The hidden-divergence scalp's two panels: the latest trade's numbers (entry, SL, TP1-3) and the trades of today
- * (local date). Each folds. `floating` lays it over the chart (the card lower left, the day list upper right);
- * otherwise it is a plain block for the panel column / row (see the screen layout menu).
- */
-function ScalpCard({ trades, digits, floating }: { trades: ScalpTrade[]; digits: number; floating: boolean }) {
-  const [open, setOpen] = useState(true);
-  const t = trades[trades.length - 1];
+/** Lots for a trade at the account's risk (null without a balance). */
+function sizeFor(t: ScalpTrade, risk: RiskSettings, symbol: string) {
+  return sizingOn(risk) ? positionSize(t.risk, { balance: risk.balance, riskPct: risk.riskPct, contract: contractOf(risk, symbol) }) : null;
+}
+const money = (v: number) => `${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+
+/** The latest trade's numbers: entry, SL, TP1-3, the volume for the account, and why it was taken. */
+function ScalpSignal({ t, digits, symbol, risk }: { t: ScalpTrade; digits: number; symbol: string; risk: RiskSettings }) {
   const pts = (a: number, b: number) => fmt(Math.abs(a - b), digits);
   const live = t.status === "open" || t.status === "pending";
   const SRC = { level: "key level", swing: t.dir > 0 ? "đỉnh cũ" : "đáy cũ", R: "theo R" } as const;
+  const size = sizeFor(t, risk, symbol);
+  const wide = t.risk > WIDE_ATR * t.atr;
   return (
-    <div className={`${PANEL_BOX} ${floating ? "absolute left-2 top-[46%] z-10 w-80" : "w-full"}`}>
-      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
-        <span className={`font-medium ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲" : "▼"} {t.name}</span>
-        <span className={live ? "text-accent" : "text-muted"}>{live ? SCALP_STATUS[t.status] : fmtR(t.r)} {open ? "▾" : "▸"}</span>
-      </button>
-      {open && (
-        <div className="grid gap-0.5 border-t border-border px-2 py-1.5 font-mono">
-          <div className="flex justify-between"><span className="text-muted">Tín hiệu</span><span>{new Date(t.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</span></div>
-          <div className="flex justify-between"><span className="text-muted">Vào ({t.entryType === "limit" ? "lệnh chờ" : "giá đóng nến"})</span><span>{fmt(t.entry, digits)}</span></div>
-          <div className="flex justify-between text-down"><span>SL</span><span>{fmt(t.sl, digits)} <span className="text-muted">−{pts(t.sl, t.entry)}</span></span></div>
-          {t.tps.map((p, k) => (
-            <div key={k} className="flex justify-between gap-2 text-up" title={`Mục tiêu từ ${SRC[t.tpSource[k]]}`}>
-              <span>TP{k + 1}{k < t.hits ? " ✓" : ""} <span className="text-muted">{SRC[t.tpSource[k]]}</span></span>
-              <span>{fmt(p, digits)} <span className="text-muted">+{pts(p, t.entry)} · {(Math.abs(p - t.entry) / t.risk).toFixed(1)}R</span></span>
-            </div>
-          ))}
-          <div className="mt-0.5 flex justify-between text-muted"><span>Volume {t.volRatio.toFixed(1)}× · ATR {fmt(t.atr, digits)}</span><span>RSI {t.r1.toFixed(0)}→{t.r2.toFixed(0)}</span></div>
-          {!live && <div className="text-muted">{SCALP_STATUS[t.status]}</div>}
-          <div className="mt-1 border-t border-border pt-1"><ScalpReasons t={t} digits={digits} /></div>
-          <div className="whitespace-normal font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
+    <div className="grid gap-0.5 border-t border-border px-2 py-1.5 font-mono">
+      <div className="flex justify-between">
+        <span className={`font-sans font-medium ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲" : "▼"} {t.name}</span>
+        <span className={live ? "text-accent" : "text-muted"}>{live ? SCALP_STATUS[t.status] : fmtR(t.r)}</span>
+      </div>
+      <div className="flex justify-between"><span className="text-muted">Tín hiệu</span><span>{new Date(t.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</span></div>
+      <div className="flex justify-between"><span className="text-muted">Vào ({t.entryType === "limit" ? "lệnh chờ" : "giá đóng nến"})</span><span>{fmt(t.entry, digits)}</span></div>
+      <div className="flex justify-between text-down"><span>SL{wide ? <span className="ml-1 text-warn">xa {(t.risk / t.atr).toFixed(1)} ATR</span> : null}</span><span>{fmt(t.sl, digits)} <span className="text-muted">−{pts(t.sl, t.entry)}</span></span></div>
+      {t.tps.map((p, k) => (
+        <div key={k} className="flex justify-between gap-2 text-up" title={`Mục tiêu từ ${SRC[t.tpSource[k]]}`}>
+          <span>TP{k + 1}{k < t.hits ? " ✓" : ""} <span className="text-muted">{SRC[t.tpSource[k]]}</span></span>
+          <span>{fmt(p, digits)} <span className="text-muted">+{pts(p, t.entry)} · {(Math.abs(p - t.entry) / t.risk).toFixed(1)}R</span></span>
         </div>
-      )}
+      ))}
+      {size ? (
+        <div className={`flex justify-between ${size.overRisk ? "text-warn" : "text-accent"}`}
+          title={size.overRisk ? `Lot nhỏ nhất 0.01 đã mất ${size.pct.toFixed(2)}% vốn khi chạm SL, hơn mức ${risk.riskPct}% đặt ra` : `Chạm SL mất ${money(-size.riskCash)} (${size.pct.toFixed(2)}% vốn)`}>
+          <span>Khối lượng</span>
+          <span>{size.lots.toFixed(2)} lot <span className="text-muted">· SL −${size.riskCash.toLocaleString("en-US", { maximumFractionDigits: 0 })} ({size.pct.toFixed(1)}%)</span></span>
+        </div>
+      ) : null}
+      {size?.overRisk && <div className="whitespace-normal font-sans text-warn">SL quá xa so với vốn: lot nhỏ nhất vẫn mất hơn {risk.riskPct}%. Cân nhắc bỏ qua lệnh này.</div>}
+      <div className="mt-0.5 flex justify-between text-muted"><span>Volume {t.volRatio.toFixed(1)}× · ATR {fmt(t.atr, digits)}</span><span>RSI {t.r1.toFixed(0)}→{t.r2.toFixed(0)}</span></div>
+      {!live && <div className="text-muted">{SCALP_STATUS[t.status]}</div>}
+      <div className="mt-1 border-t border-border pt-1"><ScalpReasons t={t} digits={digits} /></div>
+      <div className="whitespace-normal font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
     </div>
   );
 }
-function ScalpDay({ trades, digits, floating }: { trades: ScalpTrade[]; digits: number; floating: boolean }) {
-  const [open, setOpen] = useState(true);
+
+/** The trades on this timeframe, today's or all of them, with their volume and result in R and in money. */
+function ScalpHistory({ trades, digits, symbol, risk }: { trades: ScalpTrade[]; digits: number; symbol: string; risk: RiskSettings }) {
+  const [all, setAll] = useState(false);
   const today = new Date().toDateString();
-  const day = trades.filter((x) => new Date(x.time * 1000).toDateString() === today).reverse();
-  const st = scalpStats(day);
-  const hhmm = (s: number) => new Date(s * 1000).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+  const list = (all ? trades : trades.filter((x) => new Date(x.time * 1000).toDateString() === today)).slice().reverse();
+  const st = scalpStats(list);
+  const sized = sizingOn(risk);
+  const when = (s: number) => new Date(s * 1000).toLocaleString("vi-VN", all ? { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  const cashOf = (x: ScalpTrade) => { const z = sizeFor(x, risk, symbol); return z && x.r != null ? x.r * z.riskCash : null; };
+  const cash = list.reduce((a, x) => a + (x.status === "cancelled" ? 0 : cashOf(x) ?? 0), 0);
   return (
-    <div className={`${PANEL_BOX} ${floating ? "absolute right-[72px] top-2 z-10 w-72" : "w-full"}`}>
-      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left">
-        <span className="font-medium">Lệnh scalp hôm nay ({day.length})</span>
-        <span className={st.totalR > 0 ? "text-up" : st.totalR < 0 ? "text-down" : "text-muted"}>{fmtR(st.closed ? st.totalR : null)} {open ? "▾" : "▸"}</span>
-      </button>
-      {open && (
-        <div className="max-h-48 overflow-y-auto border-t border-border px-2 py-1">
-          {day.length === 0 ? <p className="py-1 text-muted">Chưa có lệnh nào hôm nay.</p> : (
-            <table className="w-full font-mono">
-              <tbody>
-                {day.map((x) => (
+    <div className="border-t border-border px-2 py-1">
+      <div className="mb-1 flex items-center gap-1">
+        {[false, true].map((v) => (
+          <button key={String(v)} onClick={() => setAll(v)} className={`rounded px-1.5 py-0.5 ${all === v ? "bg-accent/20 text-accent" : "text-muted hover:bg-panel-2"}`}>{v ? "Tất cả (khung này)" : "Hôm nay"}</button>
+        ))}
+        <span className={`ml-auto ${st.totalR > 0 ? "text-up" : st.totalR < 0 ? "text-down" : "text-muted"}`}>{fmtR(st.closed ? st.totalR : null)}{sized && st.closed ? ` · ${money(cash)}` : ""}</span>
+      </div>
+      <div className="max-h-56 overflow-y-auto">
+        {list.length === 0 ? <p className="py-1 text-muted">{all ? "Chưa có lệnh nào trên khung này." : "Chưa có lệnh nào hôm nay."}</p> : (
+          <table className="w-full font-mono">
+            <tbody>
+              {list.map((x) => {
+                const z = sizeFor(x, risk, symbol), c = cashOf(x);
+                return (
                   <tr key={x.time} title={`${x.reasons.join("\n")}\n${SCALP_STATUS[x.status]}`}>
-                    <td className="pr-1 text-muted">{hhmm(x.time)}</td>
+                    <td className="pr-1 text-muted">{when(x.time)}</td>
                     <td className={`pr-1 ${x.dir > 0 ? "text-up" : "text-down"}`}>{x.dir > 0 ? "Mua" : "Bán"}</td>
                     <td className={`pr-1 ${TREND_TONE[x.trend]}`} title={x.trendNote}>{TREND_SHORT[x.trend]}</td>
                     <td className="pr-1">{fmt(x.entry, digits)}</td>
+                    {sized && <td className={`pr-1 ${z?.overRisk ? "text-warn" : "text-muted"}`}>{z ? `${z.lots.toFixed(2)}L` : ""}</td>}
                     <td className="pr-1 text-muted">{x.status === "open" || x.status === "pending" ? "đang chạy" : x.status.toUpperCase()}</td>
                     <td className={`text-right ${(x.r ?? 0) > 0 ? "text-up" : (x.r ?? 0) < 0 ? "text-down" : "text-muted"}`}>{fmtR(x.r)}</td>
+                    {sized && <td className={`pl-1 text-right ${(c ?? 0) > 0 ? "text-up" : (c ?? 0) < 0 ? "text-down" : "text-muted"}`}>{c != null && x.status !== "cancelled" ? money(c) : ""}</td>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-          {st.closed > 0 && <p className="mt-1 border-t border-border pt-1 text-muted">Thắng {st.wins} · Thua {st.losses} · TB {fmtR(st.avgR)}</p>}
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+      {st.closed > 0 && <p className="mt-1 border-t border-border pt-1 text-muted">Thắng {st.wins} · Thua {st.losses} · TB {fmtR(st.avgR)}</p>}
+    </div>
+  );
+}
+
+type ScalpTab = "signal" | "history" | "board" | "risk";
+/**
+ * The hidden-divergence scalp in one panel: the latest signal, the trade history, the month on every timeframe, and
+ * the account (balance, % risk) the volumes are sized on. Folds. `floating` lays it over the chart's lower left.
+ */
+function ScalpPanel({ trades, digits, floating, symbol, trend, right }: {
+  trades: ScalpTrade[]; digits: number; floating: boolean; symbol: string; trend: AutoSettings["scalpTrend"]; right: number;
+}) {
+  const [open, setOpen] = useState(true);
+  const [tab, setTab] = useState<ScalpTab>("signal");
+  const risk = useRiskSettings();
+  const t = trades[trades.length - 1];
+  const TABS: [ScalpTab, string][] = [["signal", "Tín hiệu"], ["history", "Lịch sử"], ["board", "Đa khung"], ["risk", sizingOn(risk) ? `Vốn $${risk.balance.toLocaleString("en-US")} · ${risk.riskPct}%` : "⚙ Nhập vốn"]];
+  return (
+    <div className={`${PANEL_BOX} ${floating ? "absolute left-2 top-[46%] z-10 w-96" : "w-full"}`}>
+      <div className="flex items-center gap-1 px-2 py-1">
+        <button onClick={() => setOpen((o) => !o)} className="font-medium">Scalp phân kỳ ẩn {open ? "▾" : "▸"}</button>
+        <div className="ml-auto flex flex-wrap justify-end gap-0.5">
+          {TABS.map(([k, label]) => (
+            <button key={k} onClick={() => { setTab(k); setOpen(true); }}
+              className={`rounded px-1.5 py-0.5 ${open && tab === k ? "bg-accent/20 text-accent" : k === "risk" && !sizingOn(risk) ? "text-warn hover:bg-panel-2" : "text-muted hover:bg-panel-2"}`}>{label}</button>
+          ))}
         </div>
-      )}
+      </div>
+      {open && tab === "signal" && (t ? <ScalpSignal t={t} digits={digits} symbol={symbol} risk={risk} />
+        : <p className="border-t border-border px-2 py-1.5 text-muted">Chưa có tín hiệu trên khung này.</p>)}
+      {open && tab === "history" && <ScalpHistory trades={trades} digits={digits} symbol={symbol} risk={risk} />}
+      {open && tab === "board" && <ScalpBoard symbol={symbol} trend={trend} right={right} />}
+      {open && tab === "risk" && <RiskForm symbol={symbol} />}
     </div>
   );
 }
@@ -1157,6 +1208,8 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   // ---------- automatic chart reading (all in the browser, on the loaded bars) ----------
   // re-read at most every 5 s while the forming candle streams; at once on a new candle, symbol or timeframe
   const rawBars = useSettledBars(data?.bars, live, streamKey, 5000);
+  // with an account to size on, a wide stop is taken with a smaller volume instead of skipped
+  const sized = sizingOn(useRiskSettings());
   const found = useMemo(() => {
     const bs = rawBars ?? [];
     const periodLen = { day: 86400, week: 7 * 86400, month: 28 * 86400 };
@@ -1169,7 +1222,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         : [],
       checklist: auto.rejects && bs.length ? confluenceChecklist(bs, { htfBars: trendBars ?? undefined }) : null,
       scalp: auto.scalp && bs.length
-        ? hiddenDivScalp(bs, { right: auto.scalpRight, trend: auto.scalpTrend, main: auto.scalpTrend === "main" ? mainTrend(bs, trendBars ?? undefined).state : undefined })
+        ? hiddenDivScalp(bs, { right: auto.scalpRight, trend: auto.scalpTrend, main: auto.scalpTrend === "main" ? mainTrend(bs, trendBars ?? undefined).state : undefined, maxRiskAtr: sized ? Infinity : 3 })
         : [],
       // markers only on the latest bars, and without marubozu (a strong bar, not a reversal), to keep the chart readable
       candles: auto.candles && bs.length ? candlestickPatterns(bs).filter((c) => c.i >= bs.length - 80 && !c.kind.endsWith("Marubozu")) : [],
@@ -1178,7 +1231,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       sessions: auto.sessions && step <= 3600 ? sessionBoxes(bs, step) : [],
       elliott: auto.elliott && bs.length ? elliottWaves(bs, { depth: auto.depth, upOnly: auto.waveUpOnly }) : null,
     };
-  }, [rawBars, auto, step, trendBars]);
+  }, [rawBars, auto, step, trendBars, sized]);
   const autoDraw = useMemo<AutoDraw>(() => {
     if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
     return {
@@ -1335,14 +1388,12 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       {edges("rsiH", "y", rsiBoxRef, setH)}
     </div>
   );
-  const scalpOn = auto.scalp && auto.scalpPanels && !indHidden && found.scalp.length > 0;
+  const scalpOn = auto.scalp && auto.scalpPanels && !indHidden;
   const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
     if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, "", dockMode === "side" ? null : 240)] : [];
     if (p.id === "phase") return [<PhaseBoard key={p.id} symbol={symbol} tf={tf} bars={bars} digits={info.digits} floating={dockMode === "float"} onPick={setTf} />];
     if (!scalpOn) return [];
-    return [p.id === "scalpCard"
-      ? <ScalpCard key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />
-      : <ScalpDay key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} />];
+    return [<ScalpPanel key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} symbol={symbol} trend={auto.scalpTrend} right={auto.scalpRight} />];
   });
   const dockPanels = !dockItems.length ? null
     : dockMode === "float" ? <>{dockItems}</>

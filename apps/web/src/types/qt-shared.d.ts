@@ -197,6 +197,9 @@ declare module "@qt/core/scalp" {
     trend?: "ema" | "main" | "off"; main?: (string | null)[]; expiry?: number; maxHold?: number; maxRiskAtr?: number;
   }): ScalpTrade[];
   export function scalpStats(trades: ScalpTrade[]): { n: number; closed: number; wins: number; losses: number; totalR: number; avgR: number | null };
+  export const WIDE_ATR: number;
+  export type PositionSize = { lots: number; riskCash: number; targetCash: number; pct: number; overRisk: boolean };
+  export function positionSize(risk: number, o: { balance: number; riskPct: number; contract: number; step?: number; minLot?: number }): PositionSize | null;
 }
 
 declare module "@qt/core/signal-test" {

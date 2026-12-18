@@ -11,6 +11,8 @@ import { closeLevels } from "./patterns.js";
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
+/** A stop wider than this many ATR is a late entry: taken only with `maxRiskAtr` raised, and sized down by the account. */
+export const WIDE_ATR = 3;
 export const SCALP_NAMES = { buy: "Hội tụ ẩn · Mua", sell: "Phân kỳ ẩn · Bán" };
 export const SCALP_STATUS = {
   pending: "Chờ khớp lệnh chờ", open: "Đang chạy", tp1: "Chạm TP1 rồi về hoà", tp2: "Chạm TP2, phần còn lại chốt ở TP1",
@@ -23,7 +25,8 @@ export const SCALP_STATUS = {
  *   trend?: "ema"|"main"|"off", main?: (string|null)[], expiry?: number, maxHold?: number, maxRiskAtr?: number }} [opts]
  *   left/right: RSI pivot bars each side (a signal is known `right` bars after the divergence ends); trend "ema" keeps
  *   buys with EMA50 over EMA200 and sells under it, "main" uses `main` (the higher timeframe's trend per bar);
- *   expiry: bars a limit entry waits; maxHold: bars a trade may last; maxRiskAtr: wider stops are skipped
+ *   expiry: bars a limit entry waits; maxHold: bars a trade may last; maxRiskAtr: wider stops are skipped (Infinity
+ *   when position size follows the account: a wide stop is then taken with a smaller volume, see positionSize)
  * @returns {{ dir: 1|-1, name: string, i1: number, i2: number, p1: number, p2: number, r1: number, r2: number,
  *   divTime: number, time1: number, trend: "with"|"against"|"flat", trendNote: string, i: number, time: number, entryType: "market"|"limit", entry: number, sl: number, tps: number[],
  *   tpSource: ("level"|"swing"|"R")[], atr: number, volRatio: number, risk: number, reasons: string[],
@@ -89,6 +92,7 @@ export function hiddenDivScalp(bars, opts = {}) {
     if (risk < 0.3 * a) risk = 0.3 * a;
     const stop = entry - dir * risk;
     if (risk > maxRiskAtr * a) continue;                                     // too wide for a scalp
+    if (risk > WIDE_ATR * a) reasons.push(`SL xa ${(risk / a).toFixed(1)} ATR (giá đã chạy trước khi xác nhận): giữ lệnh, giảm khối lượng theo % vốn`);
 
     // targets: the chart's levels beyond entry (at least 0.8R away, 0.3 ATR apart), filled up with 1R / 2R / 3R
     const cands = [];
@@ -172,4 +176,22 @@ export function scalpStats(trades) {
     n: trades.length, closed: closed.length, wins: closed.filter((t) => t.r > 0.001).length, losses: closed.filter((t) => t.r < -0.001).length,
     totalR: total, avgR: closed.length ? total / closed.length : null,
   };
+}
+
+/**
+ * Lots for a trade that loses `riskPct`% of `balance` at its stop: `risk` price units to the stop, `contract` units per
+ * lot (100 oz of gold, 1 BTC...). Rounded down to the lot `step`; below `minLot` the smallest lot is taken and
+ * `overRisk` says it risks more than asked. Null without a balance, a percentage, a contract size or a risk.
+ * @returns {{ lots: number, riskCash: number, targetCash: number, pct: number, overRisk: boolean } | null}
+ */
+export function positionSize(risk, { balance, riskPct, contract, step = 0.01, minLot = 0.01 }) {
+  if (!(balance > 0) || !(riskPct > 0) || !(contract > 0) || !(risk > 0)) return null;
+  const targetCash = (balance * riskPct) / 100;
+  const raw = targetCash / (risk * contract);
+  let lots = Math.floor(raw / step + 1e-9) * step;
+  const overRisk = lots < minLot;
+  if (overRisk) lots = minLot;
+  lots = Math.round(lots / step) * step;
+  const riskCash = lots * risk * contract;
+  return { lots: Number(lots.toFixed(8)), riskCash, targetCash, pct: (riskCash / balance) * 100, overRisk };
 }

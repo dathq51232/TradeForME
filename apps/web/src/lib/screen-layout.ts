@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { SCREEN_KEY } from "./panels";
 
-export type DockPanel = "rsi" | "scalpCard" | "scalpDay" | "phase";
+export type DockPanel = "rsi" | "scalp" | "phase";
 export type ScreenLayout = {
   /** the app menu: a column on the left or right, or a bar across the top */ menu: "left" | "right" | "top";
   /** watchlist + reading column */ watch: "right" | "left" | "bottom";
@@ -34,10 +34,10 @@ export const SIZE_DEFAULT = { dock: 320, rsiCol: 420, rsiH: 0, wl: 256, chartH: 
 /** sizes that are 0 until dragged (0: the layout decides) */
 const AUTO_SIZES = new Set<string>(["rsiH", "chartH", "wlH"]);
 
-export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (khi đặt trong cột panel)", scalpCard: "Thông số lệnh scalp", scalpDay: "Lệnh scalp hôm nay", phase: "Giai đoạn đa khung" };
+export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (khi đặt trong cột panel)", scalp: "Scalp: tín hiệu, lịch sử, đa khung, vốn", phase: "Giai đoạn đa khung" };
 export const SCREEN_DEFAULT: ScreenLayout = {
   menu: "left", watch: "right", dock: "auto", dockSide: "right",
-  panels: [{ id: "rsi", show: true }, { id: "scalpCard", show: true }, { id: "scalpDay", show: true }, { id: "phase", show: true }], panePct: 25,
+  panels: [{ id: "rsi", show: true }, { id: "scalp", show: true }, { id: "phase", show: true }], panePct: 25,
   rsiPlace: "dock", rsiSync: true, sizes: SIZE_DEFAULT,
 };
 /** A dragged size kept within its limits (0 stays 0: automatic). */
@@ -52,8 +52,12 @@ const PANE_PCTS = [0, 15, 20, 25, 30, 35, 40, 50];
 export function cleanScreen(raw: unknown): ScreenLayout {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ScreenLayout>;
   const d = SCREEN_DEFAULT;
-  const ids = new Set<DockPanel>(["rsi", "scalpCard", "scalpDay", "phase"]);
-  const panels = Array.isArray(s.panels) ? s.panels.filter((p) => p && ids.has(p.id)).map((p) => ({ id: p.id, show: p.show !== false })) : [];
+  const ids = new Set<DockPanel>(["rsi", "scalp", "phase"]);
+  // the scalp's two old panels (signal card, today's trades) are one panel now: it keeps the first one's place
+  const renamed = Array.isArray(s.panels)
+    ? (s.panels as { id: string; show?: boolean }[]).map((p) => (p && (p.id === "scalpCard" || p.id === "scalpDay") ? { ...p, id: "scalp" } : p))
+    : null;
+  const panels = renamed ? renamed.filter((p): p is { id: DockPanel; show?: boolean } => !!p && ids.has(p.id as DockPanel)).map((p) => ({ id: p.id, show: p.show !== false })) : [];
   // a panel added since the entry was saved goes where the default order puts it
   d.panels.forEach((p, k) => { if (!panels.some((q) => q.id === p.id)) panels.splice(Math.min(k, panels.length), 0, p); });
   return {
