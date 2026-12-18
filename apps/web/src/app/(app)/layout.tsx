@@ -7,6 +7,7 @@ import { requestTime } from "@/lib/auth";
 import { connection } from "@/lib/format";
 import { NotificationsBell } from "@/components/notifications";
 import { PanelToggle } from "@/components/panel-toggle";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
@@ -29,6 +30,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="flex h-12 items-center justify-end gap-3 border-b border-border px-4">
+          <ThemeToggle />
           <Suspense fallback={<span className="text-xs text-muted">…</span>}>
             <TopBar />
           </Suspense>
