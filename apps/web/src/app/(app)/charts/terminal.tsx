@@ -7,6 +7,7 @@ import {
 import { INDICATORS, BY_ID, defaults } from "@qt/core/indicators";
 import { createClient } from "@/lib/supabase/client";
 import { PanelToggle } from "@/components/panel-toggle";
+import { TOOLS_KEY } from "@/lib/panels";
 import { DOCK_LABELS, PANE_PCTS, SCREEN_DEFAULT, SIZE_DEFAULT, SIZE_LIMITS, clampSize, saveScreen, useLandscape, useScreenLayout, type ScreenLayout } from "@/lib/screen-layout";
 import { DragHandle } from "@/components/drag-handle";
 import { PatternAlertsButton } from "./pattern-alerts";
@@ -805,13 +806,20 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     return !h;
   });
   // signal texts (pattern names, "Mục tiêu", candle names, "Vol ×2.9"…) off the chart, arrows and dots kept; remembered on this browser
-  const [textHidden, setTextHidden] = useState(false);
+  // marker texts start hidden (names show on hover), until the user turns them on
+  const [textHidden, setTextHidden] = useState(true);
   useEffect(() => {
     try {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- read once after mount: storage is not there on the server
-      if (window.localStorage.getItem("qt-pattern-text-hidden") === "1") setTextHidden(true);
+      if (window.localStorage.getItem("qt-pattern-text-hidden") === "0") setTextHidden(false);
     } catch { /* storage blocked: start shown */ }
   }, []);
+  // the toolbar's second group lives on <html> (data-tools), like the folding rows, so it never flashes on load
+  const toggleTools = () => {
+    const html = document.documentElement, open = html.getAttribute("data-tools") !== "open";
+    if (open) html.setAttribute("data-tools", "open"); else html.removeAttribute("data-tools");
+    try { window.localStorage.setItem(TOOLS_KEY, open ? "open" : "closed"); } catch { /* storage blocked: this visit only */ }
+  };
   const toggleTextHidden = () => setTextHidden((h) => {
     try { window.localStorage.setItem("qt-pattern-text-hidden", h ? "0" : "1"); } catch { /* storage blocked: this visit only */ }
     return !h;
@@ -1522,6 +1530,8 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             <button onClick={undo} title="Hoàn tác (Ctrl+Z)" className="px-2 py-1 text-muted hover:text-foreground">↶</button>
             <button onClick={clearAll} title="Xoá toàn bộ hình vẽ của mã này" className="px-2 py-1 text-muted hover:text-down">🗑</button>
           </div>
+          {/* the second group (scale, style, layout, alerts...): hidden until "⋯ Thêm" opens it, so the toolbar stays one row */}
+          <div className="hidden tools-open:contents">
           <div className="flex rounded-md border border-border text-xs" role="group" aria-label="Thang giá">
             {(["log", "percent"] as const).map((m) => (
               <button key={m} onClick={() => setView((v) => ({ ...v, scale: v.scale === m ? "normal" : m }))}
@@ -1660,10 +1670,11 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           </div>
           <PatternAlertsButton signedIn={signedIn} symbol={symbol} />
           <TrendAlertsButton signedIn={signedIn} />
+          </div>
           <button onClick={toggleTextHidden} aria-pressed={textHidden}
             title={textHidden ? "Hiện lại chữ báo hiệu mô hình trên biểu đồ" : "Ẩn chữ báo hiệu mô hình (vai đầu vai, nhấn chìm, mục tiêu, Vol ×…); giữ mũi tên, chấm tròn và đường vẽ — rê chuột vào nến để xem tên"}
-            className={`rounded-md border px-2 py-1 text-xs hover:bg-panel-2 ${textHidden ? "border-warn/50 bg-warn/10 text-warn" : "border-border"}`}>
-            {textHidden ? "Aa Hiện chữ" : "Aa Ẩn chữ"}
+            className={`rounded-md border px-2 py-1 text-xs hover:bg-panel-2 ${textHidden ? "border-border text-muted" : "border-accent/50 text-accent"}`}>
+            {textHidden ? "Aa" : "Aa Chữ"}
           </button>
           <div className="relative">
             <button onClick={() => setAutoMenu((m) => !m)} title="Tự nhận diện mô hình giá, mô hình nến, key level và phiên giao dịch"
@@ -1757,8 +1768,12 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
               </div>
             )}
           </div>
+          <button type="button" onClick={toggleTools} title="Hiện / ẩn các nút còn lại: thang giá, màu biểu đồ, nến khung lớn, mẫu, bố cục, 2 biểu đồ, ảnh, lệnh copy, tin, cảnh báo"
+            className="rounded-md border border-border px-2 py-1 text-xs text-muted hover:bg-panel-2 hover:text-foreground">
+            <span className="tools-open:hidden">⋯ Thêm</span><span className="tools-closed:hidden">‹ Gọn</span>
+          </button>
           {sessionNow && (
-            <span className="rounded border border-border px-1.5 py-0.5 text-xs text-muted" title="Giờ phiên theo giờ địa phương của từng trung tâm (đã tính giờ mùa hè)">
+            <span className="hidden rounded border border-border px-1.5 py-0.5 text-xs text-muted tools-open:inline" title="Giờ phiên theo giờ địa phương của từng trung tâm (đã tính giờ mùa hè)">
               🕐 {sessionNow.open.length
                 ? sessionNow.open.map((s) => <span key={s.id} style={{ color: s.color }}>{s.name} </span>)
                 : "Ngoài phiên "}
@@ -1766,7 +1781,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             </span>
           )}
           {nextHigh && clock > 0 && (
-            <span className={`rounded border px-1.5 py-0.5 text-xs ${nextHigh.time * 1000 - clock < 3600_000 ? "border-down/50 text-down" : "border-border text-muted"}`}
+            <span className={`rounded border px-1.5 py-0.5 text-xs ${nextHigh.time * 1000 - clock < 3600_000 ? "border-down/50 text-down" : "border-border text-muted"} ${nextHigh.time * 1000 - clock < 7200_000 ? "" : "hidden tools-open:inline"}`}
               title={`Dự báo ${nextHigh.forecast ?? "—"} · Trước ${nextHigh.previous ?? "—"}`}>
               ⏱ {nextHigh.country} {nextHigh.title} · còn {countdown(nextHigh.time * 1000 - clock)}
             </span>
@@ -1835,6 +1850,20 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
               <span aria-hidden className="pat-collapsed:hidden">▾</span><span aria-hidden className="pat-expanded:hidden">▸</span>
               Nhận diện ({wedgeChips.length + rejectChips.length + patternChips.length + (liveCandle ? 1 : 0) + (found.elliott ? 1 : 0)})
             </PanelToggle>
+            {/* folded: one quiet line, how many point up and down, and the one that needs attention now */}
+            {(() => {
+              const biases = [...wedgeChips.map((w) => w.bias), ...rejectChips.map((r) => r.bias), ...patternChips.map((p) => p.bias), ...(liveCandle ? [liveCandle.bias] : [])];
+              const up = biases.filter((b) => b > 0).length, down = biases.filter((b) => b < 0).length;
+              const ready = wedgeChips.find((w) => w.stage === "ready");
+              return (
+                <span className="hidden items-center gap-2 text-muted pat-collapsed:inline-flex">
+                  {up > 0 && <span className="text-up">▲ {up} tăng</span>}
+                  {down > 0 && <span className="text-down">▼ {down} giảm</span>}
+                  {biases.length - up - down > 0 && <span>• {biases.length - up - down} trung tính</span>}
+                  {ready && <span className={ready.bias > 0 ? "text-up" : "text-down"}>· {ready.name} sẵn sàng vào {fmt(ready.entry ?? 0, info.digits)}</span>}
+                </span>
+              );
+            })()}
             <span className={`contents pat-collapsed:hidden ${indHidden ? "[&>*]:opacity-50" : ""}`}>
             {found.elliott && (
               <span className={`rounded border px-1.5 py-0.5 ${found.elliott.stage.startsWith("w") ? (found.elliott.dir > 0 ? "border-up/40 text-up" : "border-down/40 text-down") : "border-warn/40 text-warn"}`}

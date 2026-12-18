@@ -7,8 +7,13 @@ export const PANEL_KEY: Record<Panel, string> = { nav: "qt-nav", wl: "qt-wl", in
  * Restores collapsed panels before first paint (so a collapsed sidebar never flashes open). Runs as an inline
  * script in <head>; storage may be blocked, in which case everything simply starts expanded.
  */
-export const PANEL_RESTORE_SCRIPT = `try{var d=document.documentElement,s=window.localStorage;${(Object.keys(PANEL_KEY) as Panel[])
-  .map((p) => `if(s.getItem("${PANEL_KEY[p]}")==="collapsed")d.setAttribute("data-${p}","collapsed");`).join("")}}catch(e){}`;
+/** Panels that start collapsed until the user opens them (the pattern row: a one-line summary is enough). */
+export const COLLAPSED_BY_DEFAULT: Panel[] = ["pat"];
+/** The toolbar's second group of buttons (chart style, layout, alerts...): shown only once opened with "⋯ Thêm". */
+export const TOOLS_KEY = "qt-tools";
+export const PANEL_RESTORE_SCRIPT = `try{var d=document.documentElement,s=window.localStorage,v;${(Object.keys(PANEL_KEY) as Panel[])
+  .map((p) => `v=s.getItem("${PANEL_KEY[p]}");if(v==="collapsed"${COLLAPSED_BY_DEFAULT.includes(p) ? "||v===null" : ""})d.setAttribute("data-${p}","collapsed");`).join("")}`
+  + `if(s.getItem("${TOOLS_KEY}")==="open")d.setAttribute("data-tools","open");}catch(e){}`;
 
 /** The screen layout's storage key (lib/screen-layout.ts). */
 export const SCREEN_KEY = "qt-screen";
