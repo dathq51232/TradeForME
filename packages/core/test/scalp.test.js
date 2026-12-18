@@ -38,3 +38,31 @@ test("scalpStats: wins, losses and R of closed trades; cancelled ones left out",
   const s = scalpStats([{ r: 2, status: "tp3" }, { r: -1, status: "sl" }, { r: 0, status: "cancelled" }, { r: null, status: "open" }]);
   assert.deepEqual([s.n, s.closed, s.wins, s.losses, s.totalR, s.avgR], [4, 2, 1, 1, 1, 0.5]);
 });
+
+test("position size: the stop loses the chosen % of the account, rounded down to the lot step", async () => {
+  const { positionSize } = await import("../src/scalp.js");
+  // $10,000 at 1% = $100; gold 100 oz a lot, stop 300 away: 100 / (300 × 100) = 0.0033 lot -> below 0.01
+  const far = positionSize(300, { balance: 10000, riskPct: 1, contract: 100 });
+  assert.equal(far.lots, 0.01);
+  assert.equal(far.overRisk, true);
+  assert.ok(Math.abs(far.riskCash - 300) < 1e-9);
+  // stop 5 away: 100 / 500 = 0.2 lot exactly
+  const near = positionSize(5, { balance: 10000, riskPct: 1, contract: 100 });
+  assert.equal(near.lots, 0.2);
+  assert.equal(near.overRisk, false);
+  assert.ok(Math.abs(near.pct - 1) < 1e-9);
+  // never more than asked: 0.237 -> 0.23
+  assert.equal(positionSize(4.22, { balance: 10000, riskPct: 1, contract: 100 }).lots, 0.23);
+  assert.equal(positionSize(5, { balance: 0, riskPct: 1, contract: 100 }), null);
+});
+
+test("a stop wider than the cap is skipped, or taken with a note when the cap is lifted", async () => {
+  const { hiddenDivScalp, WIDE_ATR } = await import("../src/scalp.js");
+  const btc = load("btc-1d.json");
+  const capped = hiddenDivScalp(btc, { trend: "off" });
+  const open = hiddenDivScalp(btc, { trend: "off", maxRiskAtr: Infinity });
+  assert.ok(capped.every((t) => t.risk <= 3 * t.atr + 1e-9));
+  const wide = open.filter((t) => t.risk > WIDE_ATR * t.atr);
+  assert.ok(open.length >= capped.length);
+  for (const t of wide) assert.ok(t.reasons.some((r) => r.startsWith("SL xa")), "a wide stop says so");
+});
