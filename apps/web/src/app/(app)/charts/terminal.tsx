@@ -1403,11 +1403,13 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
     if (!scalpOn) return [];
     return [<ScalpPanel key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} symbol={symbol} trend={auto.scalpTrend} right={auto.scalpRight} />];
   });
+  const rsiOwnSide = rsiMode === "own" && dockMode === "side";
+  // side columns keep their saved width but never take the chart's place on a narrower screen
   const dockPanels = !dockItems.length ? null
     : dockMode === "float" ? <>{dockItems}</>
     : dockMode === "side"
       ? (
-        <div ref={dockRef} style={{ width: sz.dock }} className={`relative shrink-0 border-border bg-background ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
+        <div ref={dockRef} style={{ width: sz.dock, maxWidth: rsiOwnSide ? "40%" : "50%" }} className={`relative shrink-0 border-border bg-background ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
           {/* the column scrolls within the chart's height, never stretching the row */}
           <div className="absolute inset-0 flex flex-col gap-2 overflow-y-auto p-2">{dockItems}</div>
           {edges("dock", "x", dockRef, setW)}
@@ -1415,9 +1417,8 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       )
       : <DockRow items={dockItems} split={sz.split} onSplit={(v) => setSize("split", v)} onReset={() => resetSize("split")} />;
   // RSI standing on its own: a full-height column beside the chart (landscape) or a full-width row under it
-  const rsiOwnSide = rsiMode === "own" && dockMode === "side";
   const rsiOwn = rsiMode !== "own" ? null : rsiOwnSide ? (
-    <div ref={rsiColRef} style={{ width: sz.rsiCol }} className={`relative shrink-0 border-border bg-background p-1 ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
+    <div ref={rsiColRef} style={{ width: sz.rsiCol, maxWidth: "30%" }} className={`relative shrink-0 border-border bg-background p-1 ${screen.dockSide === "left" ? "border-r" : "border-l"}`}>
       <div className="absolute inset-1 overflow-hidden rounded-md border border-border">{rsiChart}</div>
       {edges("rsiCol", "x", rsiColRef, setW)}
     </div>
@@ -1516,7 +1517,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           <select aria-label="Kiểu biểu đồ" value={view.type} onChange={(e) => setView((v) => ({ ...v, type: e.target.value as ChartType }))} className="py-0.5 text-xs">
             {CHART_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
           </select>
-          <div className="flex rounded-md border border-border" role="group" aria-label="Công cụ vẽ">
+          <div className="flex max-w-full flex-wrap rounded-md border border-border" role="group" aria-label="Công cụ vẽ">
             {TOOLS.map((t, k) => (
               <button key={t.id} onClick={() => { setSelected(null); setTool((x) => (x === t.id ? null : t.id)); }} title={`${t.label}: ${t.hint}`}
                 className={`px-2 py-1 text-xs ${k > 0 && TOOLS[k - 1].group !== t.group ? "border-l border-border" : ""} ${tool === t.id ? "bg-warn/20 text-warn" : "text-muted hover:text-foreground"}`}>{t.icon}</button>
