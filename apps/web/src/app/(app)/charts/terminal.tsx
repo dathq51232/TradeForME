@@ -314,6 +314,28 @@ function ScalpPanel({ trades, digits, floating, symbol, trend, right }: {
   );
 }
 /**
+ * A touchpad pinch enlarges the page without laying it out again, so its edges (menu, price scale, watchlist) fall
+ * outside the window and look missing. Says so while the page is pinched.
+ */
+function PinchZoomNotice() {
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const read = () => setScale(vv.scale);
+    read();
+    vv.addEventListener("resize", read);
+    return () => vv.removeEventListener("resize", read);
+  }, []);
+  if (scale <= 1.02) return null;
+  return (
+    <div className="border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-xs text-warn">
+      Trang đang được phóng to {Math.round(scale * 100)}% bằng thao tác chụm hai ngón, nên mép trái và phải (thang giá, watchlist) bị che.
+      Chụm hai ngón ra trên touchpad để về 100%.
+    </div>
+  );
+}
+/**
  * The chart's panels in a row under it: a full-width panel (the RSI chart) on its own line, the others two by two,
  * split by a border that can be dragged (the first one's share of the row, saved as %).
  */
@@ -1479,11 +1501,17 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
 
       {/* Chart area */}
       <section ref={shell} className="flex min-w-0 flex-1 flex-col bg-background">
+        <PinchZoomNotice />
         <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
           <div className="mr-2">
             <span className="text-base font-semibold">{symbol}</span>
             <LivePrice bars={bars} live={live} liveKey={streamKey} digits={info.digits} />
           </div>
+          {/* the watchlist column can be collapsed to a thin strip at the edge: this opens and closes it from here */}
+          <PanelToggle panel="wl" title="Mở / thu gọn watchlist"
+            className="hidden items-center gap-1 rounded-md border border-accent/40 bg-accent/10 px-2 py-1 text-xs text-accent hover:bg-accent/20 lg:inline-flex wlpos-bottom:lg:hidden">
+            ☰ Watchlist<span aria-hidden className="wl-expanded:hidden">: mở</span><span aria-hidden className="wl-collapsed:hidden">: thu gọn</span>
+          </PanelToggle>
           <div className="flex rounded-md border border-border">
             {TIMEFRAMES.map((t) => (
               <button key={t.tf} onClick={() => setTf(t.tf)}
