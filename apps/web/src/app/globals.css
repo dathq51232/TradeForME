@@ -10,6 +10,7 @@
 @custom-variant ind-expanded (html:not([data-ind="collapsed"]) &);
 @custom-variant pat-collapsed (html[data-pat="collapsed"] &);
 @custom-variant pat-expanded (html:not([data-pat="collapsed"]) &);
+@custom-variant paper (html[data-theme="paper"] &);
 @custom-variant tools-open (html[data-tools="open"] &);
 @custom-variant tools-closed (html:not([data-tools="open"]) &);
 /* Screen layout (lib/screen-layout.ts): the app menu on the right or across the top, the watchlist on the left or
@@ -32,6 +33,31 @@
   --up: #00c087;
   --down: #f45b69;
   --warn: #f5b942;
+  /* the one warm accent (a conclusion, a live signal): one card per screen at most */
+  --peach: #3a2a22;
+  --sienna: #f3c9b0;
+}
+
+/* "Paper": a light theme after the editorial Steep reference (docs: DESIGN.md) — near-monochrome ink on white,
+   hairline borders, softer corners, one warm peach accent. Up / down stay, in deeper tones that read on white.
+   Chosen with the theme switch in the top bar, restored before first paint (THEME_RESTORE_SCRIPT). */
+html[data-theme="paper"] {
+  color-scheme: light;
+  --background: #fafafb;
+  --panel: #ffffff;
+  --panel-2: #f2f2f3;
+  --border: #e6e6e8;
+  --foreground: #17191c;
+  --muted: #676b75;
+  --accent: #17191c;
+  --up: #1f7a5a;
+  --down: #b4443a;
+  --warn: #9a5b07;
+  --peach: #fbe1d1;
+  --sienna: #5d2a1a;
+  --radius-md: 0.625rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.25rem;
 }
 
 @theme inline {
@@ -46,6 +72,9 @@
   --color-up: var(--up);
   --color-down: var(--down);
   --color-warn: var(--warn);
+  --color-peach: var(--peach);
+  --color-sienna: var(--sienna);
+  --font-serif: var(--font-newsreader), ui-serif, Georgia, serif;
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }

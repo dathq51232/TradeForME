@@ -41,7 +41,7 @@ export function Kpi({ label, value, sub, tone }: { label: string; value: ReactNo
   return (
     <div className="rounded-lg border border-border bg-panel px-4 py-3">
       <div className="text-xs text-muted">{label}</div>
-      <div className={`mt-1 font-mono text-lg ${color}`}>{value}</div>
+      <div className={`mt-1 font-serif text-2xl tabular-nums tracking-[-0.015em] ${color}`}>{value}</div>
       {sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}
     </div>
   );
@@ -55,8 +55,8 @@ export function PageHeader({ title, sub, action }: { title: string; sub?: ReactN
   return (
     <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
       <div>
-        <h1 className="text-xl font-semibold">{title}</h1>
-        {sub && <p className="mt-1 text-sm text-muted">{sub}</p>}
+        <h1 className="font-serif text-3xl font-normal tracking-[-0.015em]">{title}</h1>
+        {sub && <p className="mt-1.5 max-w-3xl text-sm leading-relaxed text-muted">{sub}</p>}
       </div>
       {action}
     </div>
@@ -68,8 +68,8 @@ export function Notice({ tone = "accent", children }: { tone?: Tone; children: R
 }
 
 export const btn = {
-  primary: "rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50",
-  ghost: "rounded-md border border-border px-3 py-1.5 text-sm hover:bg-panel-2 disabled:opacity-50",
+  primary: "rounded-full bg-accent px-4 py-1.5 text-sm font-medium text-white hover:brightness-110 disabled:opacity-50",
+  ghost: "rounded-full border border-border px-4 py-1.5 text-sm hover:bg-panel-2 disabled:opacity-50",
   warn: "rounded-md border border-warn/50 px-3 py-1.5 text-sm text-warn hover:bg-warn/10",
   danger: "rounded-md bg-down px-3 py-1.5 text-sm font-medium text-white hover:brightness-110",
 };

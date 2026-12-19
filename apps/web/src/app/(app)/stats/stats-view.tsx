@@ -3,7 +3,7 @@ import { Fragment, useMemo, useState } from "react";
 import { SYMBOLS, TIMEFRAMES, tfSeconds } from "@qt/shared/market";
 import { confluenceHistory, mainTrend, type ConfluenceEpisode } from "@qt/core/patterns";
 import { hiddenDivScalp, scalpStats, type ScalpTrade } from "@qt/core/scalp";
-import { Empty, Kpi, Panel } from "@/components/ui";
+import { btn, Empty, Kpi, Panel } from "@/components/ui";
 import { autoHtf, fetchHistory } from "../charts/feed";
 import type { Bar } from "../charts/price-chart";
 
@@ -126,17 +126,20 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
             <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className={sel}>
               {Object.entries(SYMBOLS).map(([k, v]) => <option key={k} value={k}>{k} · {v.name}</option>)}
             </select></label>
-          <label className="grid gap-1"><span className="text-xs text-muted">Số ngày</span>
-            <select value={days} onChange={(e) => setDays(Number(e.target.value))} className={sel}>
-              {DAYS.map((d) => <option key={d} value={d}>{d === 1 ? "Hôm nay" : `${d} ngày gần nhất`}</option>)}
-            </select></label>
+          <div className="grid gap-1"><span className="text-xs text-muted">Khoảng thời gian</span>
+            <div className="flex rounded-full border border-border p-0.5" role="group" aria-label="Số ngày">
+              {DAYS.map((d) => (
+                <button key={d} onClick={() => setDays(d)} aria-pressed={days === d}
+                  className={`rounded-full px-2.5 py-0.5 text-xs ${days === d ? "bg-accent text-white" : "text-muted hover:text-foreground"}`}>{d === 1 ? "Hôm nay" : `${d} ngày`}</button>
+              ))}
+            </div></div>
           <div className="grid gap-1"><span className="text-xs text-muted">Khung giờ</span>
             <div className="flex flex-wrap gap-1">
               {TFS.map((t) => {
                 const on = tfs.includes(t.tf);
                 return (
                   <button key={t.tf} onClick={() => setTfs((x) => (on ? x.filter((y) => y !== t.tf) : [...x, t.tf]))} aria-pressed={on}
-                    className={`rounded border px-2 py-1 text-xs ${on ? "border-accent/60 bg-accent/15 text-accent" : "border-border text-muted"}`}>{t.label}</button>
+                    className={`rounded-full border px-2.5 py-1 text-xs ${on ? "border-accent/60 bg-accent/15 text-accent" : "border-border text-muted"}`}>{t.label}</button>
                 );
               })}
             </div></div>
@@ -144,7 +147,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
             <select value={scalpTrend} onChange={(e) => setScalpTrend(e.target.value as typeof scalpTrend)} className={sel}>
               <option value="ema">EMA50 / EMA200</option><option value="main">Xu hướng chính (khung lớn)</option><option value="off">Không lọc</option>
             </select></label>
-          <button onClick={run} disabled={!!busy || !tfs.length} className="rounded-md bg-accent px-3 py-1.5 font-medium text-white disabled:opacity-50">
+          <button onClick={run} disabled={!!busy || !tfs.length} className={btn.primary}>
             {busy ? "Đang chạy…" : "Chạy thống kê"}</button>
           {busy && <span className="text-xs text-muted">{busy}</span>}
         </div>
@@ -160,6 +163,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
       {res && view && (
         <>
           {res.notes.length > 0 && <p className="text-xs text-warn">{res.notes.join(" · ")}</p>}
+          <Conclusion days={res.days} rows={view.tfRows} trades={view.trades} minCount={minCount} />
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <Kpi label={`Hợp lưu ≥${minCount} điều kiện`} value={view.conf.length} sub={`${view.conf.filter((e) => e.count === 4).length} lần đủ 4/4`} />
             <Kpi label="Lệnh scalp" value={view.st.n} sub={`${view.st.closed} lệnh đã đóng`} />
@@ -201,7 +205,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
               return (
                 <button key={t.tf} aria-pressed={on}
                   onClick={() => setShow((x) => { const cur = x.length ? x : tfs; const next = on ? cur.filter((y) => y !== t.tf) : [...cur, t.tf]; return next.length === tfs.length ? [] : next; })}
-                  className={`rounded border px-2 py-0.5 ${on ? "border-accent/60 text-accent" : "border-border text-muted line-through"}`}>{t.label}</button>
+                  className={`rounded-full border px-2.5 py-0.5 ${on ? "border-accent/60 text-accent" : "border-border text-muted line-through"}`}>{t.label}</button>
               );
             })}
           </div>
@@ -292,5 +296,62 @@ function ScalpTable({ rows, digits }: { rows: Trade[]; digits: number }) {
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The page's one warm card: what the period says in a sentence (the timeframe that made the most R, where the
+ * strongest confluences came), with the scalp's cumulative R drawn as a bare line, no axes (Steep reference).
+ */
+function Conclusion({ days, rows, trades, minCount }: {
+  days: number; minCount: number; trades: Trade[];
+  rows: { tf: string; n4: number; c: Conf[]; st: ReturnType<typeof scalpStats> }[];
+}) {
+  const span = days === 1 ? "Hôm nay" : `${days} ngày qua`;
+  const ranked = rows.filter((r) => r.st.closed >= 3).sort((a, b) => b.st.totalR - a.st.totalR);
+  const best = ranked[0];
+  const worst = ranked.length > 1 ? ranked[ranked.length - 1] : undefined;
+  const strong = [...rows].sort((a, b) => b.n4 - a.n4)[0];
+  const closed = trades.filter((t) => t.r != null && t.status !== "cancelled").sort((a, b) => (a.exitTime ?? a.time) - (b.exitTime ?? b.time));
+  const curve = closed.reduce<number[]>((acc, t) => [...acc, acc[acc.length - 1] + (t.r ?? 0)], [0]);
+  return (
+    <section className="grid gap-4 rounded-xl bg-peach p-5 text-sienna md:grid-cols-[1fr_auto] md:items-center md:p-6">
+      <div>
+        <div className="text-xs uppercase tracking-wider opacity-70">Kết luận</div>
+        <p className="mt-1.5 font-serif text-2xl leading-snug tracking-[-0.01em] md:text-[1.75rem]">
+          {best
+            ? <>{span}, khung <em>{tfLabel(best.tf)}</em> hiệu quả nhất: {fmtR(best.st.totalR)} trên {best.st.closed} lệnh đã đóng.</>
+            : <>{span} chưa có khung nào đủ 3 lệnh scalp đã đóng để so sánh.</>}
+        </p>
+        <p className="mt-2 text-sm opacity-80">
+          {worst && worst.st.totalR < 0 && <>Yếu nhất là {tfLabel(worst.tf)} ({fmtR(worst.st.totalR)}). </>}
+          {strong && strong.n4 > 0
+            ? <>Hợp lưu đủ 4/4 xuất hiện nhiều nhất ở {tfLabel(strong.tf)} ({strong.n4} lần).</>
+            : <>Không có lần hợp lưu nào đủ 4/4{minCount < 4 ? `; đang hiện từ ${minCount}/4` : ""}.</>}
+          {" "}Chưa trừ spread và phí; khung nhỏ nhiều lệnh bị ảnh hưởng nhiều nhất.
+        </p>
+      </div>
+      {curve.length > 2 && <Curve values={curve} />}
+    </section>
+  );
+}
+
+/** Cumulative R as one stroke; the dashed line is zero. */
+function Curve({ values }: { values: number[] }) {
+  const w = 240, h = 72, pad = 4;
+  const lo = Math.min(0, ...values), hi = Math.max(0, ...values), span = hi - lo || 1;
+  const x = (k: number) => pad + (k / (values.length - 1)) * (w - pad * 2);
+  const y = (v: number) => pad + (1 - (v - lo) / span) * (h - pad * 2);
+  const d = values.map((v, k) => `${k ? "L" : "M"}${x(k).toFixed(1)},${y(v).toFixed(1)}`).join("");
+  const last = values[values.length - 1];
+  return (
+    <figure className="grid justify-items-end gap-1">
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} role="img" aria-label={`R tích luỹ: ${fmtR(last)} sau ${values.length - 1} lệnh`}>
+        <line x1={pad} x2={w - pad} y1={y(0)} y2={y(0)} stroke="currentColor" strokeOpacity={0.3} strokeDasharray="3 3" />
+        <path d={d} fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />
+        <circle cx={x(values.length - 1)} cy={y(last)} r={3} fill="currentColor" />
+      </svg>
+      <figcaption className="text-xs opacity-70">R tích luỹ · {values.length - 1} lệnh · {fmtR(last)}</figcaption>
+    </figure>
   );
 }
