@@ -8,21 +8,32 @@ import {
 
 // Design §3.1. Items without a page yet are listed, marked "sắp có", and not clickable.
 // One SVG set (lucide), so the icons look the same on every system and stay recognisable when the menu is collapsed.
-const NAV: { href: string; label: string; icon: LucideIcon; soon?: string }[] = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutGrid },
-  { href: "/charts", label: "Biểu đồ", icon: ChartCandlestick },
-  { href: "/backtest", label: "Backtest", icon: History },
-  { href: "/stats", label: "Thống kê hằng ngày", icon: CalendarDays },
-  { href: "/accounts", label: "Tài khoản MT5", icon: Wallet },
-  { href: "/copy", label: "Copy Trading", icon: Copy },
-  { href: "/radar", label: "Radar thị trường", icon: Radar },
-  { href: "/positions", label: "Vị thế", icon: BriefcaseBusiness, soon: "sắp có" },
-  { href: "/history", label: "Lệnh & lịch sử", icon: ScrollText, soon: "sắp có" },
-  { href: "/risk", label: "Quản lý rủi ro", icon: ShieldCheck, soon: "sắp có" },
-  { href: "/analytics", label: "Phân tích", icon: ChartColumn, soon: "sắp có" },
-  { href: "/logs", label: "Nhật ký", icon: NotebookPen, soon: "sắp có" },
-  { href: "/settings", label: "Cài đặt", icon: Settings, soon: "sắp có" },
+// Each item has its own colour (icon, and a tinted tile behind it) so it is found at a glance, also collapsed.
+// Mid-tone shades: readable on the dark and the light theme alike.
+const NAV: { href: string; label: string; icon: LucideIcon; tone: string; soon?: string }[] = [
+  { href: "/dashboard", label: "Dashboard", icon: LayoutGrid, tone: "text-sky-500 bg-sky-500/15" },
+  { href: "/charts", label: "Biểu đồ", icon: ChartCandlestick, tone: "text-emerald-500 bg-emerald-500/15" },
+  { href: "/backtest", label: "Backtest", icon: History, tone: "text-violet-500 bg-violet-500/15" },
+  { href: "/stats", label: "Thống kê hằng ngày", icon: CalendarDays, tone: "text-amber-500 bg-amber-500/15" },
+  { href: "/accounts", label: "Tài khoản MT5", icon: Wallet, tone: "text-teal-500 bg-teal-500/15" },
+  { href: "/copy", label: "Copy Trading", icon: Copy, tone: "text-blue-500 bg-blue-500/15" },
+  { href: "/radar", label: "Radar thị trường", icon: Radar, tone: "text-rose-500 bg-rose-500/15" },
+  { href: "/positions", label: "Vị thế", icon: BriefcaseBusiness, tone: "text-orange-500 bg-orange-500/15", soon: "sắp có" },
+  { href: "/history", label: "Lệnh & lịch sử", icon: ScrollText, tone: "text-cyan-500 bg-cyan-500/15", soon: "sắp có" },
+  { href: "/risk", label: "Quản lý rủi ro", icon: ShieldCheck, tone: "text-red-500 bg-red-500/15", soon: "sắp có" },
+  { href: "/analytics", label: "Phân tích", icon: ChartColumn, tone: "text-indigo-500 bg-indigo-500/15", soon: "sắp có" },
+  { href: "/logs", label: "Nhật ký", icon: NotebookPen, tone: "text-lime-500 bg-lime-500/15", soon: "sắp có" },
+  { href: "/settings", label: "Cài đặt", icon: Settings, tone: "text-slate-400 bg-slate-400/15", soon: "sắp có" },
 ];
+
+/** The item's icon on its tinted tile. */
+function NavIcon({ icon: Icon, tone }: { icon: LucideIcon; tone: string }) {
+  return (
+    <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-lg ${tone}`}>
+      <Icon aria-hidden className="h-5 w-5" strokeWidth={2} />
+    </span>
+  );
+}
 
 /** Active-link state needs the URL, so it renders inside Suspense; the fallback is the same nav unhighlighted. */
 export function Sidebar() {
@@ -34,11 +45,11 @@ export function SidebarNav({ path }: { path: string }) {
     <nav className="flex gap-1 overflow-x-auto p-2 md:flex-col md:overflow-visible menu-top:md:flex-row menu-top:md:overflow-x-auto">
       {NAV.map((n) => {
         const active = path === n.href || path.startsWith(n.href + "/");
-        const base = "flex shrink-0 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm";
+        const base = "flex shrink-0 items-center gap-2.5 rounded-md px-1.5 py-1 text-sm";
         if (n.soon) {
           return (
             <span key={n.href} className={`${base} cursor-not-allowed text-muted/60`} title={`${n.label} · chưa có`}>
-              <n.icon aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+              <span className="opacity-50"><NavIcon icon={n.icon} tone={n.tone} /></span>
               <span className="hidden lg:inline nav-collapsed:lg:hidden">{n.label}</span>
               <span className="ml-auto hidden rounded bg-panel-2 px-1 text-[0.65rem] lg:inline nav-collapsed:lg:hidden menu-top:lg:hidden!">{n.soon}</span>
             </span>
@@ -47,7 +58,7 @@ export function SidebarNav({ path }: { path: string }) {
         return (
           <Link key={n.href} href={n.href} aria-current={active ? "page" : undefined} title={n.label}
             className={`${base} ${active ? "bg-accent/15 text-foreground" : "text-muted hover:bg-panel-2 hover:text-foreground"}`}>
-            <n.icon aria-hidden className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <NavIcon icon={n.icon} tone={n.tone} />
             <span className="md:hidden lg:inline nav-collapsed:lg:hidden">{n.label}</span>
           </Link>
         );
