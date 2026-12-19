@@ -380,12 +380,18 @@ function PriceChartView(props: Props) {
       if (drag.now) live.current.onChangeShape(drag.now);
       drag = null;
     };
+    // A touchpad pinch arrives as a wheel event with ctrlKey. Over a chart it means zoom the chart, never the page:
+    // the browser's pinch zoom enlarges the whole page and pushes the price scale and the watchlist out of the window.
+    // The chart still gets the event and zooms itself when it may (a chart that follows another one does not).
+    const onWheel = (e: WheelEvent) => { if (e.ctrlKey) e.preventDefault(); };
+    el.addEventListener("wheel", onWheel, { capture: true, passive: false });
     el.addEventListener("pointerdown", onDown, true);
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
 
     chart.current = c;
     return () => {
+      el.removeEventListener("wheel", onWheel, true);
       el.removeEventListener("pointerdown", onDown, true);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
