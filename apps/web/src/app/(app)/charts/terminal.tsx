@@ -314,8 +314,9 @@ function ScalpPanel({ trades, digits, floating, symbol, trend, right }: {
   );
 }
 /**
- * A touchpad pinch enlarges the page without laying it out again, so its edges (menu, price scale, watchlist) fall
- * outside the window and look missing. Says so while the page is pinched.
+ * A pinch zoom (a touchpad pinch, or a mouse whose software sends one) enlarges the page without laying it out
+ * again, so its edges (menu, price scale, watchlist) fall outside the window. A mouse cannot undo it; a new tab starts
+ * at 100%. Says so while the page is zoomed that way.
  */
 function PinchZoomNotice() {
   const [scale, setScale] = useState(1);
@@ -329,9 +330,13 @@ function PinchZoomNotice() {
   }, []);
   if (scale <= 1.02) return null;
   return (
-    <div className="border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-xs text-warn">
-      Trang đang được phóng to {Math.round(scale * 100)}% bằng thao tác chụm hai ngón, nên mép trái và phải (thang giá, watchlist) bị che.
-      Chụm hai ngón ra trên touchpad để về 100%.
+    <div className="flex flex-wrap items-center gap-2 border-b border-warn/40 bg-warn/10 px-3 py-1.5 text-xs text-warn">
+      <span>
+        Trang đang bị phóng to {Math.round(scale * 100)}% kiểu phóng hình (do chuột / phần mềm chuột hoặc touchpad gửi lệnh zoom), nên mép
+        trái và phải (thang giá, watchlist) bị che và không kéo ra được. Mở lại trang ở tab mới thì về 100%.
+      </span>
+      <button type="button" onClick={() => { window.open(window.location.href, "_blank"); }}
+        className="rounded border border-warn/60 px-2 py-0.5 font-medium hover:bg-warn/20">Mở lại ở tab mới (100%)</button>
     </div>
   );
 }
