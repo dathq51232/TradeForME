@@ -1199,7 +1199,9 @@ export const INDICATORS = [
       }
 
       // divergence: a line on the RSI and one on the price, and the name at the second pivot
-      const divs = divergences(bars, value, { left: p.divLeft, right: p.divRight, hidden: p.hidden !== "Off" });
+      // one confirmed on the last bar waits for it to close: while that candle moves, its RSI can still pass the pivot
+      // and take the divergence off the chart again
+      const divs = divergences(bars, value, { left: p.divLeft, right: p.divRight, hidden: p.hidden !== "Off" }).filter((d) => d.confirmed < n - 1);
       const bull = divs.filter((d) => d.kind === "bull" || d.kind === "hiddenBull");
       const bear = divs.filter((d) => d.kind === "bear" || d.kind === "hiddenBear");
       const rSeg = (d) => ({ i1: d.i1, v1: d.r1, i2: d.i2, v2: d.r2 });

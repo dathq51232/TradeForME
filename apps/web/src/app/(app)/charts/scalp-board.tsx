@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { TIMEFRAMES, tfSeconds } from "@qt/shared/market";
-import { hiddenDivScalp, scalpStats, type ScalpTrade } from "@qt/core/scalp";
+import { hiddenDivScalp, SCALP_WARMUP, scalpStats, type ScalpTrade } from "@qt/core/scalp";
 import { mainTrend } from "@qt/core/patterns";
 import { CONTRACT_DEFAULT, contractOf, saveRisk, sizingOn, useRiskSettings } from "@/lib/risk-settings";
 import { autoHtf, fetchHistory } from "./feed";
@@ -107,7 +107,7 @@ export function ScalpBoard({ symbol, trend, right }: { symbol: string; trend: "e
       if (!bs?.length) return { tf, label, trades: [], from: null, error: hist.errors[tf] ?? "không có dữ liệu" };
       const htf = trend === "main" ? autoHtf(tf) : null;
       const main = trend === "main" ? mainTrend(bs, (htf && hist.bars[htf]) || undefined).state : undefined;
-      const all = hiddenDivScalp(bs, { right, trend, main, maxRiskAtr: sized ? Infinity : 3 });
+      const all = hiddenDivScalp(bs, { right, trend, main, maxRiskAtr: sized ? Infinity : 3, warmup: SCALP_WARMUP, forming: true });
       return { tf, label, trades: all.filter((t) => t.time >= month.from && t.time < month.to), from: bs[Math.min(bs.length - 1, WARMUP)]?.time ?? null };
     });
   }, [hist, key, trend, right, sized, month]);

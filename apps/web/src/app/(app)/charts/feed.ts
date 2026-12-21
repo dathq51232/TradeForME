@@ -156,20 +156,24 @@ export function useBarsFeed(symbol: string, tf: string, usdFactors: RefObject<Re
       return () => { clearInterval(t); cancel(); };
     }
     let pending: Bar | null = null;
+    let ended: Bar | null = null;   // the last message of a candle whose next one has already started
     let reloadedAt = 0;
     const close = liveSocket(stream, (msg) => {
       const k = (msg as { k?: { t: number; o: string; h: string; l: string; c: string; v: string } }).k;
       if (!k) return;
       const f = (streamFut && usdFactors.current[streamFut]) || streamFactor || 1;
+      if (pending && pending.time < k.t / 1000) ended = pending;
       pending = { time: k.t / 1000, open: +k.o * f, high: +k.h * f, low: +k.l * f, close: +k.c * f, volume: +k.v };
     });
     // apply at most twice a second: indicators are recomputed on every update. The forming candle goes to the live
     // store; page state changes only when a new candle opens.
     const t = setInterval(() => {
       if (!pending) return;
-      const bar = pending; pending = null;
+      const bar = pending, end = ended; pending = ended = null;
       const d = dataRef.current;
       const last = d?.bars[d.bars.length - 1];
+      // both came within one tick: the candle still closes on its final price, high and low
+      if (last && end?.time === last.time) live.set(stream, end);
       if (!last || bar.time < last.time) return;
       if (bar.time === last.time) { live.set(stream, bar); return; }
       // candles missed while the socket was down: fetch the bars again instead of leaving a hole

@@ -17,26 +17,49 @@ export const SCALP_NAMES = { buy: "Hội tụ ẩn · Mua", sell: "Phân kỳ �
 export const SCALP_STATUS = {
   pending: "Chờ khớp lệnh chờ", open: "Đang chạy", tp1: "Chạm TP1 rồi về hoà", tp2: "Chạm TP2, phần còn lại chốt ở TP1",
   tp3: "Chạm đủ TP3", sl: "Dừng lỗ", cancelled: "Huỷ (không khớp)", timeout: "Hết giờ, đóng theo giá",
+  lost: "Không rõ kết quả (trang đóng quá lâu)",
 };
+/** Bars a chart needs before a signal is taken: without EMA200 the trend filter lets everything through, and RSI and
+ * ATR still carry the first bar of the window, so such a signal comes and goes as the window moves. */
+export const SCALP_WARMUP = 200;
+const DEFAULTS = { rsiLength: 14, left: 5, right: 3, minGap: 5, maxGap: 60, minDiff: 1, trend: "ema", main: null, expiry: 6, maxHold: 96, maxRiskAtr: 3, warmup: 0, forming: false };
 
 /**
  * @param {object[]} bars
  * @param {{ rsiLength?: number, left?: number, right?: number, minGap?: number, maxGap?: number, minDiff?: number,
- *   trend?: "ema"|"main"|"off", main?: (string|null)[], expiry?: number, maxHold?: number, maxRiskAtr?: number }} [opts]
+ *   trend?: "ema"|"main"|"off", main?: (string|null)[], expiry?: number, maxHold?: number, maxRiskAtr?: number,
+ *   warmup?: number, forming?: boolean }} [opts]
  *   left/right: RSI pivot bars each side (a signal is known `right` bars after the divergence ends); trend "ema" keeps
  *   buys with EMA50 over EMA200 and sells under it, "main" uses `main` (the higher timeframe's trend per bar);
  *   expiry: bars a limit entry waits; maxHold: bars a trade may last; maxRiskAtr: wider stops are skipped (Infinity
- *   when position size follows the account: a wide stop is then taken with a smaller volume, see positionSize)
+ *   when position size follows the account: a wide stop is then taken with a smaller volume, see positionSize);
+ *   warmup: no signal before this bar (SCALP_WARMUP); forming: the last bar has not closed, so it gives no signal
  * @returns {{ dir: 1|-1, name: string, i1: number, i2: number, p1: number, p2: number, r1: number, r2: number,
  *   divTime: number, time1: number, trend: "with"|"against"|"flat", trendNote: string, i: number, time: number, entryType: "market"|"limit", entry: number, sl: number, tps: number[],
  *   tpSource: ("level"|"swing"|"R")[], atr: number, volRatio: number, risk: number, reasons: string[],
  *   status: keyof typeof SCALP_STATUS, fillTime: number|null, exitTime: number|null, hits: number, r: number|null }[]} oldest first
  */
 export function hiddenDivScalp(bars, opts = {}) {
-  const { rsiLength = 14, left = 5, right = 3, minGap = 5, maxGap = 60, minDiff = 1, trend = "ema", main = null,
-    expiry = 6, maxHold = 96, maxRiskAtr = 3 } = opts;
+  const o = { ...DEFAULTS, ...opts };
+  const read = reader(bars, o);
+  if (!read) return [];
+  const last = bars.length - (o.forming ? 2 : 1);
+  const out = [];
+  let busyUntil = -1;   // one position at a time: the bar the last trade ended on
+  for (const d of read.divs) {
+    if (d.confirmed < o.warmup || d.confirmed > last || d.confirmed <= busyUntil) continue;
+    const t = read.trade(d);
+    if (!t) continue;
+    busyUntil = follow(bars, t, o, t.i + 1, last);
+    out.push(o.forming ? withForming(t, bars[last + 1], o) : t);
+  }
+  return out;
+}
+
+/** The hidden divergences of `bars` by the bar that confirms them, and `trade(d)`: the trade one gives, or null. */
+function reader(bars, { rsiLength, left, right, minGap, maxGap, minDiff, trend, main, maxRiskAtr }) {
   const n = bars.length;
-  if (n < 60) return [];
+  if (n < 60) return null;
   const closes = bars.map((b) => b.close);
   const rsi = rsiOf(closes, rsiLength);
   const atr = atrSeries(bars);
@@ -44,15 +67,12 @@ export function hiddenDivScalp(bars, opts = {}) {
   const divs = divergences(bars, rsi, { left, right, minGap, maxGap, minDiff, hidden: true })
     .filter((d) => d.kind === "hiddenBull" || d.kind === "hiddenBear")
     .sort((a, b) => a.confirmed - b.confirmed);
-  const out = [];
-  let busyUntil = -1;   // one position at a time: the bar the last trade ended on
-  for (const d of divs) {
+  const trade = (d) => {
     const s = d.confirmed, dir = d.kind === "hiddenBull" ? 1 : -1;
-    if (s >= n || s <= busyUntil) continue;
     const a = atr[s];
-    if (!finite(a) || a <= 0) continue;
-    if (trend === "ema" && finite(e200[s]) && (dir > 0 ? !(e50[s] > e200[s]) : !(e50[s] < e200[s]))) continue;
-    if (trend === "main" && main && main[s] !== (dir > 0 ? "up" : "down")) continue;
+    if (s >= n || !finite(a) || a <= 0) return null;
+    if (trend === "ema" && finite(e200[s]) && (dir > 0 ? !(e50[s] > e200[s]) : !(e50[s] < e200[s]))) return null;
+    if (trend === "main" && main && main[s] !== (dir > 0 ? "up" : "down")) return null;
     // with or against the trend, read the same way the filter does ("main" when given, else EMA50 against EMA200),
     // so a trade let through with the filter off still says which side it is on
     let up = null, basis;
@@ -87,11 +107,11 @@ export function hiddenDivScalp(bars, opts = {}) {
     }
     reasons.push(entryType === "limit" ? `Volume gấp ${volRatio.toFixed(1)}× trung bình: chờ hồi về ${entry.toFixed(2)} (lệnh chờ)`
       : `Volume ${volRatio.toFixed(1)}× trung bình: vào theo giá đóng nến`);
-    if (dir * (c - sl) <= 0) continue;                                       // the close is already past the stop
+    if (dir * (c - sl) <= 0) return null;                                    // the close is already past the stop
     let risk = dir * (entry - sl);
     if (risk < 0.3 * a) risk = 0.3 * a;
     const stop = entry - dir * risk;
-    if (risk > maxRiskAtr * a) continue;                                     // too wide for a scalp
+    if (risk > maxRiskAtr * a) return null;                                  // too wide for a scalp
     if (risk > WIDE_ATR * a) reasons.push(`SL xa ${(risk / a).toFixed(1)} ATR (giá đã chạy trước khi xác nhận): giữ lệnh, giảm khối lượng theo % vốn`);
 
     // targets: the chart's levels beyond entry (at least 0.8R away, 0.3 ATR apart), filled up with 1R / 2R / 3R
@@ -116,56 +136,137 @@ export function hiddenDivScalp(bars, opts = {}) {
       tps.push(p); src.push("R");
     }
 
-    const t = { dir, name: dir > 0 ? SCALP_NAMES.buy : SCALP_NAMES.sell, i1: d.i1, i2: d.i2, p1: d.p1, p2: d.p2, r1: d.r1, r2: d.r2,
+    const market = entryType === "market";
+    return { dir, name: dir > 0 ? SCALP_NAMES.buy : SCALP_NAMES.sell, i1: d.i1, i2: d.i2, p1: d.p1, p2: d.p2, r1: d.r1, r2: d.r2,
       divTime: bars[d.i2].time, time1: bars[d.i1].time, trend: tr, trendNote, i: s, time: bars[s].time, entryType, entry, sl: stop, tps, tpSource: src, atr: a, volRatio, risk, reasons,
-      status: "pending", fillTime: null, exitTime: null, hits: 0, r: null };
-    busyUntil = follow(bars, t, { expiry, maxHold });
-    out.push(t);
-  }
-  return out;
+      status: market ? "open" : "pending", fillTime: market ? bars[s].time : null, exitTime: null, hits: 0, r: null,
+      // where following it stands: the last closed bar read, bars waited for the fill and held since, R banked so far
+      walk: { at: bars[s].time, wait: 0, held: 0, done: 0 } };
+  };
+  return { divs, trade };
 }
 
-/** Walks the trade forward from the bar after its signal; returns the bar it ended on (n - 1 when still live). */
-function follow(bars, t, { expiry, maxHold }) {
-  const n = bars.length, dir = t.dir;
-  let k = t.i + 1, fill = t.entryType === "market" ? t.i : -1;
-  if (fill < 0) {
-    for (; k < n && k <= t.i + expiry; k++) {
-      if (dir > 0 ? bars[k].low <= t.entry : bars[k].high >= t.entry) { fill = k; break; }
-      if (dir > 0 ? bars[k].low <= t.sl : bars[k].high >= t.sl) break;
+/** One more bar for a waiting or running trade; true when it ends on it. `live`: the bar is still forming (no close yet). */
+function step(t, b, { expiry, maxHold }, live = false) {
+  const dir = t.dir, w = t.walk;
+  if (t.status === "pending") {
+    w.wait++;
+    const touched = w.wait <= expiry && (dir > 0 ? b.low <= t.entry : b.high >= t.entry);
+    if (!touched) {
+      if (w.wait <= expiry && !(dir > 0 ? b.low <= t.sl : b.high >= t.sl)) return false;   // still waiting
+      t.status = "cancelled"; t.exitTime = b.time; t.r = 0;
+      return true;
     }
-    if (fill < 0) {
-      if (k >= n) return n - 1;                       // still waiting
-      t.status = "cancelled"; t.exitTime = bars[Math.min(n - 1, k)].time; t.r = 0;
-      return Math.min(n - 1, k);
-    }
-  }
-  t.fillTime = bars[fill].time;
-  t.status = "open";
-  let stop = t.sl, done = 0;                          // R banked by the thirds already closed
+    t.status = "open"; t.fillTime = b.time; w.held = 0;   // a limit filled on this bar may already run on it
+  } else w.held++;
   const R = (p) => (dir * (p - t.entry)) / t.risk;
-  // a limit filled on bar `fill` may already run on that bar; a market fill starts on the next one
-  for (k = t.entryType === "market" ? fill + 1 : fill; k < n; k++) {
-    const b = bars[k];
-    if (dir > 0 ? b.low <= stop : b.high >= stop) {   // the stop first when a bar touches both
-      t.r = done + ((3 - t.hits) / 3) * R(stop);
-      t.status = t.hits === 0 ? "sl" : t.hits === 1 ? "tp1" : "tp2";
-      t.exitTime = b.time;
-      return k;
-    }
-    while (t.hits < 3 && (dir > 0 ? b.high >= t.tps[t.hits] : b.low <= t.tps[t.hits])) {
-      done += R(t.tps[t.hits]) / 3;
-      t.hits++;
-      stop = t.hits === 1 ? t.entry : t.tps[t.hits - 2];
-    }
-    if (t.hits === 3) { t.r = done; t.status = "tp3"; t.exitTime = b.time; return k; }
-    if (k - fill >= maxHold) {
-      t.r = done + ((3 - t.hits) / 3) * R(b.close);
-      t.status = "timeout"; t.exitTime = b.time;
-      return k;
-    }
+  const stop = () => (t.hits === 0 ? t.sl : t.hits === 1 ? t.entry : t.tps[t.hits - 2]);
+  if (dir > 0 ? b.low <= stop() : b.high >= stop()) {     // the stop first when a bar touches both
+    t.r = w.done + ((3 - t.hits) / 3) * R(stop());
+    t.status = t.hits === 0 ? "sl" : t.hits === 1 ? "tp1" : "tp2";
+    t.exitTime = b.time;
+    return true;
   }
-  return n - 1;                                       // still open
+  while (t.hits < 3 && (dir > 0 ? b.high >= t.tps[t.hits] : b.low <= t.tps[t.hits])) {
+    w.done += R(t.tps[t.hits]) / 3;
+    t.hits++;
+  }
+  if (t.hits === 3) { t.r = w.done; t.status = "tp3"; t.exitTime = b.time; return true; }
+  if (!live && w.held >= maxHold) {
+    t.r = w.done + ((3 - t.hits) / 3) * R(b.close);
+    t.status = "timeout"; t.exitTime = b.time;
+    return true;
+  }
+  return false;
+}
+
+const isLive = (t) => t.status === "pending" || t.status === "open";
+
+/** Walks the trade over bars `from`..`last`; returns the bar it ended on (`last` when still live). */
+function follow(bars, t, o, from, last) {
+  for (let k = from; k <= last; k++) {
+    const end = step(t, bars[k], o);
+    t.walk.at = bars[k].time;
+    if (end) return k;
+  }
+  return last;
+}
+
+/** The trade as it stands with the forming candle on top; the kept one is left as it is. */
+function withForming(t, bar, o) {
+  if (!isLive(t) || bar.time <= t.walk.at) return t;
+  const x = { ...t, walk: { ...t.walk } };
+  step(x, bar, o, true);
+  return x;
+}
+
+/** Index of the bar at `time`, -1 when it is not in `bars`. */
+function indexOfTime(bars, time) {
+  let lo = 0, hi = bars.length - 1;
+  while (lo <= hi) {
+    const m = (lo + hi) >> 1;
+    if (bars[m].time === time) return m;
+    if (bars[m].time < time) lo = m + 1; else hi = m - 1;
+  }
+  return -1;
+}
+
+/**
+ * The scalp trades as a book that is only ever added to. hiddenDivScalp reads the whole window again each time, so a
+ * trade shown earlier can come out with another entry, or not at all: the last candle is still moving, the window has
+ * slid (EMA200, RSI and "one position at a time" all start from its first bar), or the prices were converted to USD
+ * again at another rate. Here
+ *   - a signal is taken only when the candle that confirms the divergence has closed (the last bar counts as forming);
+ *   - from then on its entry, stop and targets are the ones of that moment, whatever is loaded later;
+ *   - each closed candle moves a running trade once, and no trade is ever added before the last candle already read.
+ * @param {object[]} bars  the last one still forming
+ * @param {{ seen: number, trades: object[] } | null} prev  the book as this function last returned it
+ * @param {Parameters<typeof hiddenDivScalp>[1] & { keep?: number }} [opts]  keep: trades held at most
+ * @returns {{ book: { seen: number, trades: object[] }, trades: object[] }} book: to keep (`prev` itself when no candle
+ *   closed since); trades: to show, the running one with the forming candle played, i / i1 / i2 as indexes into `bars`
+ *   (-1 when older than them)
+ */
+export function scalpBook(bars, prev, opts = {}) {
+  const o = { ...DEFAULTS, warmup: SCALP_WARMUP, ...opts };
+  const n = bars.length, last = n - 2;
+  let book = prev ?? { seen: 0, trades: [] };
+  if (last >= 0 && bars[last].time > book.seen) {
+    const trades = book.trades.slice();
+    let busy = -Infinity;                               // the time the last trade ended on
+    const k = trades.length - 1;
+    if (k >= 0 && isLive(trades[k])) {
+      const t = (trades[k] = { ...trades[k], walk: { ...trades[k].walk } });
+      if (bars[0].time > t.walk.at) {                   // closed candles are missing in between: how it went is unknown
+        const own = indexOfTime(bars, t.walk.at + (bars[1].time - bars[0].time));
+        if (own < 0) { t.status = "lost"; t.exitTime = t.walk.at; }
+      }
+      if (isLive(t)) {
+        let from = 0;
+        while (from <= last && bars[from].time <= t.walk.at) from++;
+        follow(bars, t, o, from, last);
+      }
+    }
+    const tail = trades[k];
+    if (tail) busy = isLive(tail) ? Infinity : tail.exitTime;
+    if (busy < Infinity) {
+      const read = reader(bars, o);
+      for (const d of read?.divs ?? []) {
+        const s = d.confirmed;
+        if (s < o.warmup || s > last || bars[s].time <= book.seen || bars[s].time <= busy) continue;
+        const t = read.trade(d);
+        if (!t) continue;
+        follow(bars, t, o, s + 1, last);
+        trades.push(t);
+        if (isLive(t)) break;
+        busy = t.exitTime;
+      }
+    }
+    book = { seen: bars[last].time, trades: trades.slice(-(o.keep ?? 80)) };
+  }
+  const shown = book.trades.map((t) => ({
+    ...(n ? withForming(t, bars[n - 1], o) : t), i: indexOfTime(bars, t.time), i1: indexOfTime(bars, t.time1), i2: indexOfTime(bars, t.divTime),
+  }));
+  return { book, trades: shown };
 }
 
 /** Totals over trades: count, wins (r > 0), losses (r < 0), sum and average of the closed ones' R. */

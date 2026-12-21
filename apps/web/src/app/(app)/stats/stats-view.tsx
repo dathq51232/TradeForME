@@ -2,7 +2,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { SYMBOLS, TIMEFRAMES, tfSeconds } from "@qt/shared/market";
 import { confluenceHistory, mainTrend, type ConfluenceEpisode } from "@qt/core/patterns";
-import { hiddenDivScalp, scalpStats, type ScalpTrade } from "@qt/core/scalp";
+import { hiddenDivScalp, SCALP_WARMUP, scalpStats, type ScalpTrade } from "@qt/core/scalp";
 import { btn, Empty, Kpi, Panel } from "@/components/ui";
 import { autoHtf, fetchHistory } from "../charts/feed";
 import type { Bar } from "../charts/price-chart";
@@ -23,6 +23,7 @@ const OUTCOME: Record<ScalpTrade["status"], { text: string; tone: string }> = {
   pending: { text: "Chờ khớp", tone: "text-accent" },
   cancelled: { text: "Huỷ (không khớp)", tone: "text-muted" },
   timeout: { text: "Hết giờ", tone: "text-muted" },
+  lost: { text: "Không rõ", tone: "text-muted" },
 };
 
 type Conf = ConfluenceEpisode & { tf: string };
@@ -54,7 +55,7 @@ async function readTimeframe(symbol: string, tf: string, from: number, scalpTren
   await tick();
   const main = mainTrend(bars, htfBars).state;
   const conf = confluenceHistory(bars, { main, minCount: 2, ahead: AHEAD, from }).map((e) => ({ ...e, tf }));
-  const trades = hiddenDivScalp(bars, { trend: scalpTrend, main: scalpTrend === "main" ? main : undefined })
+  const trades = hiddenDivScalp(bars, { trend: scalpTrend, main: scalpTrend === "main" ? main : undefined, warmup: SCALP_WARMUP, forming: true })
     .filter((t) => t.time >= from).map((t) => ({ ...t, tf }));
   const short = bars[0].time > from - WARMUP * tfSeconds(tf) ? ` (lịch sử chỉ có từ ${new Date(bars[0].time * 1000).toLocaleDateString("vi-VN")})` : "";
   return { conf, trades, note: short ? `${tfLabel(tf)}${short}` : "" };
