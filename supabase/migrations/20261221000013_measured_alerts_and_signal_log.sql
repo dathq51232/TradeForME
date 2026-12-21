@@ -10,14 +10,16 @@
 -- 2. signal_log: one row per signal, written when the cron first reads it on a closed candle (never rewritten), with
 --    the two levels that decide it; a later run records which level price reached first. This is the track record of
 --    the readings as they were shown live, free of hindsight and of repainting. Signed-in users can read it.
-
+--
+-- Every statement tolerates an object that is already there, so the file can run on a database where it was
+-- applied by hand first (production was: db push stopped at the first statement and nothing after it deployed).
 alter table public.pattern_alert_settings
-  add column structure boolean not null default true,
-  add column rejects boolean not null default true,
+  add column if not exists structure boolean not null default true,
+  add column if not exists rejects boolean not null default true,
   alter column wedges set default false;
 update public.pattern_alert_settings set wedges = false where wedges;
 
-alter table public.pattern_alert_settings drop constraint pattern_alert_settings_timeframes_check;
+alter table public.pattern_alert_settings drop constraint if exists pattern_alert_settings_timeframes_check;
 alter table public.pattern_alert_settings add constraint pattern_alert_settings_timeframes_check
   check (timeframes <@ array['5m', '15m', '30m', '1h', '4h', '1D']);
 
@@ -50,7 +52,7 @@ begin
 end $$;
 
 -- ========== signal log ==========
-create table public.signal_log (
+create table if not exists public.signal_log (
   id bigint generated always as identity primary key,
   key text not null unique,                 -- symbol|tf|kind|what it is: the same reading is logged once
   symbol text not null,
@@ -70,11 +72,12 @@ create table public.signal_log (
   r numeric,                                -- in units of its risk: |hit - price| / |fail - price| on a hit, -1 on a miss
   created_at timestamptz not null default now()
 );
-create index signal_log_open on public.signal_log (symbol, tf) where outcome is null;
-create index signal_log_kind on public.signal_log (kind, tf, emitted_at desc);
-create index signal_log_symbol on public.signal_log (symbol, emitted_at desc);
+create index if not exists signal_log_open on public.signal_log (symbol, tf) where outcome is null;
+create index if not exists signal_log_kind on public.signal_log (kind, tf, emitted_at desc);
+create index if not exists signal_log_symbol on public.signal_log (symbol, emitted_at desc);
 alter table public.signal_log enable row level security;
 -- market readings, the same for everyone: any signed-in user may read; only the cron's functions write
+drop policy if exists "signal_log: signed-in users read" on public.signal_log;
 create policy "signal_log: signed-in users read" on public.signal_log for select to authenticated using (true);
 revoke all on public.signal_log from anon;
 revoke insert, update, delete, truncate on public.signal_log from authenticated;
