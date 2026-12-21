@@ -244,7 +244,9 @@ function PriceChartView(props: Props) {
   const points = useRef<Pt[]>([]);
   const live = useRef(props);
   useEffect(() => { live.current = props; });
-  const [hover, setHover] = useState<number | null>(null);
+  // the bar under the crosshair, with its time: after a switch of symbol or timeframe the same position is another bar,
+  // or none at all when the new chart has fewer of them
+  const [hover, setHover] = useState<{ i: number; time: number } | null>(null);
   const [vlines, setVlines] = useState<{ x: number; l: HoverLine }[]>([]);
   // the mouse is over this chart (it then writes the shared crosshair; otherwise it follows it)
   const over = useRef(false);
@@ -361,9 +363,10 @@ function PriceChartView(props: Props) {
       const { tool: t, bars: bs } = live.current;
       // legend follows the crosshair; off the chart it shows the last bar
       const i = p.logical == null || !p.point ? null : Math.round(p.logical);
-      setHover(i != null && i >= 0 && i < bs.length ? i : null);
+      const under = i != null ? bs[i] : undefined;
+      setHover((cur) => (i == null || !under ? null : cur?.i === i && cur.time === under.time ? cur : { i, time: under.time }));
       const { crosshair: cross, crossId: me = "chart" } = live.current;
-      if (cross && over.current) cross.set(i != null && i >= 0 && i < bs.length ? { time: bs[i].time, from: me } : null);
+      if (cross && over.current) cross.set(under ? { time: under.time, from: me } : null);
       // thin bars are hard to hit: take the nearest bar with a hidden text within ~8px of the mouse
       let at: number | null = null;
       if (i != null && p.point && tipsAt.current.size) {
@@ -811,7 +814,8 @@ function PriceChartView(props: Props) {
   }, [tradeLines, chartType]);
 
   // ---------- legend: values of the bar under the crosshair (or the last bar) ----------
-  const i = hover ?? display.length - 1;
+  const hovered = hover && display[hover.i]?.time === hover.time ? hover.i : null;
+  const i = hovered ?? display.length - 1;
   const bar = display[i];
   const prevClose = i > 0 ? display[i - 1].close : null;
   const change = bar && prevClose ? bar.close - prevClose : null;
@@ -861,7 +865,7 @@ function PriceChartView(props: Props) {
             ) : null}
             {bar.volume > 0 && <span className="text-muted">Vol {fmtVol(bar.volume)}</span>}
             {chartType === "heikin" && <span className="text-muted">(Heikin Ashi)</span>}
-            {hover == null && display.length > 0 && <BarCountdown open={display[display.length - 1].time} step={barSeconds} />}
+            {hovered == null && display.length > 0 && <BarCountdown open={display[display.length - 1].time} step={barSeconds} />}
           </div>}
           {legendInds.filter((x) => x.vals.length || x.status).map((x) => (
             <div key={x.uid} className="flex flex-wrap gap-x-1.5 text-muted">
