@@ -809,7 +809,8 @@ function SideChart({ split, onChange, onClose, onSwap, view, indicators, usdFact
   );
 }
 
-export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedIn: boolean }) {
+/** `copyTrade`: the user has the MT5 pages, so copied orders can be drawn; members do not (lib/member.ts). */
+export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { initial: Initial; signedIn: boolean; copyTrade?: boolean }) {
   const [layoutMenu, setLayoutMenu] = useState(false);
   const screen = useScreenLayout();
   const landscape = useLandscape();
@@ -906,13 +907,13 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
 
   // ---------- copy-trade activity and economic calendar for this symbol ----------
   useEffect(() => {
-    if (!signedIn) return;
+    if (!copyTrade) return;
     let alive = true;
     const run = () => fetchJson(`/api/trades?symbol=${symbol}&days=14`, NO_TRADES).then((r) => { if (alive) setTrades(r); });
     run();
     const t = setInterval(run, 30_000);
     return () => { alive = false; clearInterval(t); };
-  }, [symbol, signedIn]);
+  }, [symbol, copyTrade]);
   useEffect(() => {
     let alive = true;
     const run = () => fetchJson<{ events: CalendarEvent[] }>(`/api/calendar?symbol=${symbol}`, { events: [] }).then((r) => { if (alive) setCalendar(r.events); });
@@ -1761,7 +1762,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             <button onClick={fullscreen} title="Toàn màn hình" className="px-2 py-1 text-muted hover:text-foreground">⛶</button>
           </div>
           <div className="flex rounded-md border border-border text-xs">
-            {signedIn && (
+            {copyTrade && (
               <button onClick={() => setOverlays((o) => ({ ...o, trades: !o.trades }))} title="Lệnh của Master và kết quả copy"
                 className={`px-2 py-1 ${overlays.trades ? "text-foreground" : "text-muted line-through"}`}>⇅ Lệnh copy</button>
             )}
@@ -2131,10 +2132,10 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           {data?.source && <span>Nguồn: {data.source}</span>}
           <LiveUpdated at={updatedAt} live={live} />
           {data?.note && <span className="text-warn">{data.note}</span>}
-          {overlays.trades && signedIn && (trades.trades.length > 0 || trades.positions.length > 0) && (
+          {overlays.trades && copyTrade && (trades.trades.length > 0 || trades.positions.length > 0) && (
             <span>Lệnh copy 14 ngày: {trades.trades.filter((t) => t.kind === "open").length} lệnh mở · {trades.positions.length} vị thế đang mở</span>
           )}
-          {info.broker && !data?.source.startsWith("Giá broker") && <span>Khi EA master gửi nến M1, biểu đồ chuyển sang giá broker (khớp giá MT5 nhất).</span>}
+          {copyTrade && info.broker && !data?.source.startsWith("Giá broker") && <span>Khi EA master gửi nến M1, biểu đồ chuyển sang giá broker (khớp giá MT5 nhất).</span>}
           {info.futures && !data?.realtime && !usesFutures(info, tf) && <span>Khung H4 trở xuống có giá realtime (Binance Futures {info.futures}).</span>}
           {/* the chart library's licence asks for its notice and a link on the page when the logo is off the chart */}
           <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" className="ml-auto text-muted/70 hover:text-foreground">

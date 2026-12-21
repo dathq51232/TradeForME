@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { SYMBOLS, DEFAULT_WATCHLIST } from "@qt/shared/market";
 import { createClient } from "@/lib/supabase/server";
+import { memberOf } from "@/lib/member";
 import { ChartTerminal, type PriceAlert, type SymbolDrawings } from "./terminal";
 import { SHAPE_KINDS, SHAPE_POINTS, type Shape } from "./chart-overlay";
 import { DEFAULT_LAYOUT, TEMPLATE_PREFIX, cleanLayout, cleanTemplate, type ChartTemplate } from "./layout-state";
@@ -31,7 +32,8 @@ function cleanDrawing(id: string, data: unknown): SymbolDrawings {
   return { id, hlines, shapes };
 }
 
-// Market data is public: anyone can view charts; layouts, watchlists, drawings and alerts are saved only when signed in.
+// Layouts, watchlists, drawings and alerts are saved with the account. lib/supabase/proxy.ts asks for sign-in before this
+// page; without a session (Supabase not set up, as on a developer's machine) the chart still works on public market data.
 async function Charts({ searchParams }: { searchParams: PageProps<"/charts">["searchParams"] }) {
   const sp = await searchParams;
   const want = typeof sp.symbol === "string" && SYMBOLS[sp.symbol.toUpperCase()] ? sp.symbol.toUpperCase() : null;
@@ -62,7 +64,7 @@ async function Charts({ searchParams }: { searchParams: PageProps<"/charts">["se
       ? [{ id: a.id, symbol: a.symbol as string, price: r.price, op: r.op }] : [];
   });
   return (
-    <ChartTerminal signedIn initial={{
+    <ChartTerminal signedIn copyTrade={!memberOf(claims.claims)} initial={{
       layout: want ? { ...clean, symbol: want } : clean,
       layoutId: layout?.id ?? null,
       watchlist: symbols.length ? symbols : DEFAULT_WATCHLIST,

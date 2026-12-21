@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import { requestTime, requireUser } from "@/lib/auth";
 import { Notice, PageHeader } from "@/components/ui";
 import { AdminView, type AuditRow, type UserRow } from "./admin-view";
+import type { MemberRow } from "./members-panel";
 
 // User management for admins (RPCs in supabase/migrations/*_admin_users.sql, which check the caller is an admin).
 export default function AdminPage(props: PageProps<"/admin">) {
@@ -24,11 +25,13 @@ async function Admin({ searchParams }: { searchParams: PageProps<"/admin">["sear
       </>
     );
   }
-  const { data: log } = await supabase.from("audit_log").select("id, actor, action, target, detail, at")
-    .like("action", "admin.%").order("at", { ascending: false }).limit(15);
+  const [{ data: members, error: membersError }, { data: log }] = await Promise.all([
+    supabase.rpc("admin_list_members"),
+    supabase.from("audit_log").select("id, actor, action, target, detail, at").like("action", "admin.%").order("at", { ascending: false }).limit(15),
+  ]);
   return (
-    <AdminView all={(data ?? []) as UserRow[]} q={String(sp.q ?? "").trim().toLowerCase()} userId={userId}
+    <AdminView all={(data ?? []) as UserRow[]} members={(members ?? []) as MemberRow[]} q={String(sp.q ?? "").trim().toLowerCase()} userId={userId}
       log={(log ?? []) as AuditRow[]} now={requestTime()}
-      msg={sp.msg ? String(sp.msg) : undefined} error={sp.error ? String(sp.error) : undefined} />
+      msg={sp.msg ? String(sp.msg) : undefined} error={sp.error ? String(sp.error) : membersError?.message} />
   );
 }

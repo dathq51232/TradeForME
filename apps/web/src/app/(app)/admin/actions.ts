@@ -30,6 +30,49 @@ export async function setLocked(form: FormData) {
     : "Đã mở khoá: người này đăng nhập lại được.");
 }
 
+// ---------- members (supabase/migrations/*_member_codes.sql) ----------
+
+export type IssuedCodes = { codes: { user: string; member: string; code: string }[]; error?: string };
+
+/** Asks the Edge Function member-codes for codes. They are returned to the form, never put in an address or a log. */
+async function issue(body: Record<string, unknown>): Promise<IssuedCodes> {
+  const { supabase } = await requireUser("/admin");
+  const { data, error } = await supabase.functions.invoke<IssuedCodes>("member-codes", { body });
+  revalidatePath("/admin");
+  if (!error) return { codes: data?.codes ?? [], error: data?.error };
+  // a refusal by the function carries its reason in the response body
+  const res = (error as { context?: unknown }).context;
+  const told = res instanceof Response ? ((await res.json().catch(() => null)) as { message?: string } | null)?.message : undefined;
+  return { codes: [], error: told || `Không gọi được máy chủ tạo mã (${error.message}).` };
+}
+
+export async function createCodes(_prev: IssuedCodes, form: FormData): Promise<IssuedCodes> {
+  const days = Number(form.get("days"));
+  return issue({
+    action: "create", count: Number(form.get("count")), days: days || null, maxDevices: Number(form.get("maxDevices")),
+    note: String(form.get("note") ?? ""),
+  });
+}
+
+export async function reissueCode(_prev: IssuedCodes, form: FormData): Promise<IssuedCodes> {
+  return issue({ action: "reissue", user: String(form.get("user")) });
+}
+
+export async function extendMember(form: FormData) {
+  const { supabase } = await requireUser("/admin");
+  const days = Number(form.get("days")) || null;
+  const { data, error } = await supabase.rpc("admin_extend_member", { p_user: String(form.get("user")), p_days: days });
+  done(form, error, data ? `Đã gia hạn tới ${new Date(String(data)).toLocaleDateString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}.` : "Đã bỏ hạn dùng.");
+}
+
+export async function updateMember(form: FormData) {
+  const { supabase } = await requireUser("/admin");
+  const { error } = await supabase.rpc("admin_update_member", {
+    p_user: String(form.get("user")), p_note: String(form.get("note") ?? ""), p_max_devices: Number(form.get("maxDevices")),
+  });
+  done(form, error, "Đã lưu ghi chú và số thiết bị.");
+}
+
 export async function deleteUser(form: FormData) {
   const { supabase } = await requireUser("/admin");
   const { error } = await supabase.rpc("admin_delete_user", { p_user: String(form.get("user")), p_confirm_email: String(form.get("confirm") ?? "") });

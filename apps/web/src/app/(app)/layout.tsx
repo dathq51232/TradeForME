@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui";
 import { createClient } from "@/lib/supabase/server";
 import { requestTime } from "@/lib/auth";
 import { connection } from "@/lib/format";
+import { daysLeft, memberOf } from "@/lib/member";
 import { NotificationsBell } from "@/components/notifications";
 import { PanelToggle } from "@/components/panel-toggle";
 import { ThemeToggle } from "@/components/theme-toggle";
@@ -17,8 +18,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           <span className="grid h-6 w-6 place-items-center rounded bg-accent text-xs font-bold text-white">Q</span>
           <span className="hidden text-sm font-semibold lg:inline nav-collapsed:lg:hidden">Quant Terminal</span>
         </Link>
-        <Suspense fallback={<SidebarNav path="" />}>
-          <Sidebar />
+        <Suspense fallback={<SidebarNav path="" member={null} />}>
+          <Menu />
         </Suspense>
         {/* only wide screens have a full sidebar to collapse; tablets already show icons only */}
         <PanelToggle panel="nav" title="Thu gọn / mở rộng menu"
@@ -42,26 +43,36 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   );
 }
 
+async function Menu() {
+  const { data } = await (await createClient()).auth.getClaims();
+  return <Sidebar member={memberOf(data?.claims) != null} />;
+}
+
 async function TopBar() {
   const supabase = await createClient();
   const { data } = await supabase.auth.getClaims();
   const userId = data?.claims?.sub;
   if (!userId) return null;
+  const member = memberOf(data.claims);
   const [{ data: profile }, { data: accounts }, { count: unread }] = await Promise.all([
     supabase.from("profiles").select("full_name, role, telegram_chat_id").eq("id", userId).maybeSingle(),
-    supabase.from("mt5_accounts").select("status, last_heartbeat_at, disabled, terminal_connected, trade_allowed"),
+    member ? { data: null } : supabase.from("mt5_accounts").select("status, last_heartbeat_at, disabled, terminal_connected, trade_allowed"),
     supabase.from("notifications").select("id", { count: "exact", head: true }).is("read_at", null),
   ]);
   const now = requestTime();
   const online = (accounts ?? []).filter((a) => connection(a, now).online).length;
   const total = accounts?.length ?? 0;
+  const left = daysLeft(member?.exp ?? null, now);
   return (
     <>
-      <Badge tone={total === 0 ? "muted" : online === total ? "up" : online === 0 ? "down" : "warn"}>
-        MT5 {online}/{total} online
-      </Badge>
+      {!member && (
+        <Badge tone={total === 0 ? "muted" : online === total ? "up" : online === 0 ? "down" : "warn"}>
+          MT5 {online}/{total} online
+        </Badge>
+      )}
+      {left != null && <Badge tone={left <= 3 ? "warn" : "muted"}>Mã còn {left} ngày</Badge>}
       <NotificationsBell unread={unread ?? 0} telegram={profile?.telegram_chat_id ?? null} />
-      <span className="text-sm">{profile?.full_name ?? "bạn"}</span>
+      <span className="text-sm">{member?.label ?? profile?.full_name ?? "bạn"}</span>
       {profile?.role === "admin" ? (
         <Link href="/admin" title="Quản lý người dùng" className="rounded border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-xs text-accent hover:bg-accent/20">
           ⚙ Quản trị

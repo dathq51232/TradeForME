@@ -8,7 +8,8 @@
     ".": "./src/index.js",
     "./copytrade": "./src/copytrade.js",
     "./news": "./src/news.js",
-    "./market": "./src/market.js"
+    "./market": "./src/market.js",
+    "./member-code": "./src/member-code.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\""

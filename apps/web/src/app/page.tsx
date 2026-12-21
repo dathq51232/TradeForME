@@ -15,10 +15,10 @@ export default function Home() {
       </p>
       <div className="mt-6 flex gap-3">
         <Link href="/login" className="rounded-md bg-accent px-4 py-2 text-sm font-medium text-white">
-          Đăng nhập
+          Nhập mã truy cập
         </Link>
-        <Link href="/dashboard" className="rounded-md border border-border px-4 py-2 text-sm font-medium">
-          Bảng điều khiển
+        <Link href="/charts" className="rounded-md border border-border px-4 py-2 text-sm font-medium">
+          Mở biểu đồ
         </Link>
       </div>
       <section className="mt-12 grid gap-4 sm:grid-cols-3">

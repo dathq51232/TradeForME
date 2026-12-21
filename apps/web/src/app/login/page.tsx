@@ -19,9 +19,9 @@ async function LoginForm({ searchParams }: { searchParams: PageProps<"/login">["
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
   const error = one(sp.error);
   const info = one(sp.info);
-  const next = one(sp.next) ?? "/dashboard";
+  const next = one(sp.next) ?? "";
   const email = one(sp.email) ?? "";
-  const mode: AuthMode = one(sp.mode) === "register" ? "register" : "login";
+  const mode: AuthMode = one(sp.mode) === "email" ? "email" : "code";
   // key: reset the client form state each time the server redirects back with a new message
   return (
     <AuthForm
@@ -40,7 +40,8 @@ async function LoginForm({ searchParams }: { searchParams: PageProps<"/login">["
 const FEATURES = [
   { title: "Biểu đồ realtime", text: "Nến, chỉ báo và terminal ngay trên trình duyệt." },
   { title: "Tin tức tác động", text: "Theo dõi tin ảnh hưởng tới Vàng, BTC và Dầu." },
-  { title: "Copy trade MT5", text: "Quản lý tài khoản master / receiver và theo dõi trạng thái khớp lệnh." },
+  { title: "Thống kê và backtest", text: "Tín hiệu được đo lại trên dữ liệu thật, kèm tỉ lệ đúng và số R." },
+  { title: "Không yêu cầu thông tin cá nhân", text: "Mỗi người một mã. Không cần tên, email hay số điện thoại." },
 ];
 
 function Hero() {
@@ -97,8 +98,8 @@ function Hero() {
 
       <div className="relative max-w-lg">
         <h2 className="text-4xl font-bold leading-tight tracking-tight">
-          Phân tích thị trường và{" "}
-          <span className="bg-gradient-to-r from-up to-accent bg-clip-text text-transparent">copy trade MT5</span>{" "}
+          Phân tích{" "}
+          <span className="bg-gradient-to-r from-up to-accent bg-clip-text text-transparent">Vàng, BTC và Dầu</span>{" "}
           trong một màn hình.
         </h2>
         <ul className="mt-8 space-y-4">

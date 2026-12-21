@@ -1,11 +1,14 @@
 import "server-only";
 import { cookies } from "next/headers";
+import { connection } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { supabaseEnv } from "./env";
 
 /** Supabase client acting as the signed-in user (RLS applies). Use in Server Components, actions and route handlers. */
 export async function createClient() {
-  // cookies() first: it marks the caller as request-time, so prerendering never reaches the env check.
+  // connection() first: it marks the caller as request-time, so prerendering reaches neither the env check nor the
+  // clock (a session's end is compared with it). cookies() alone no longer does: a prefetch may resolve it.
+  await connection();
   const cookieStore = await cookies();
   const { url, key } = supabaseEnv();
   return createServerClient(url, key, {

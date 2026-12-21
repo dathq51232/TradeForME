@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { MEMBER_HOME, forMembers, memberOf } from "@/lib/member";
 import { isSupabaseConfigured, supabaseEnv } from "./env";
 
-/** Routes that need a signed-in user. */
-export const PROTECTED = ["/dashboard", "/accounts", "/copy", "/radar", "/admin"];
+/** Routes that need a signed-in user: everything but the front page and /login. */
+export const PROTECTED = ["/charts", "/stats", "/backtest", "/dashboard", "/accounts", "/copy", "/radar", "/admin"];
 
 /** Refreshes the Supabase session cookie on every request and guards protected routes. */
 export async function updateSession(request: NextRequest) {
@@ -26,12 +27,23 @@ export async function updateSession(request: NextRequest) {
   const { data } = await supabase.auth.getClaims();
   const signedIn = Boolean(data?.claims?.sub);
   const path = request.nextUrl.pathname;
+  if (!PROTECTED.some((p) => path === p || path.startsWith(p + "/"))) return response;
 
-  if (!signedIn && PROTECTED.some((p) => path === p || path.startsWith(p + "/"))) {
+  const go = (pathname: string, search: string) => {
     const to = request.nextUrl.clone();
-    to.pathname = "/login";
-    to.search = `?next=${encodeURIComponent(path)}`;
-    return NextResponse.redirect(to);
+    to.pathname = pathname;
+    to.search = search;
+    const res = NextResponse.redirect(to);
+    // a session renewed just above must reach the browser, or its old refresh token is already spent
+    for (const c of response.cookies.getAll()) res.cookies.set(c);
+    return res;
+  };
+  const next = `next=${encodeURIComponent(path + request.nextUrl.search)}`;
+  if (!signedIn) return go("/login", `?${next}`);
+  const member = memberOf(data?.claims);
+  if (member?.exp != null && member.exp <= Date.now() / 1000) {
+    return go("/login", `?${next}&error=${encodeURIComponent("Mã đã hết hạn. Nếu vừa được gia hạn, nhập lại mã để vào.")}`);
   }
+  if (member && !forMembers(path)) return go(MEMBER_HOME, "");
   return response;
 }

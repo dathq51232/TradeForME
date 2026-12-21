@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { forMembers } from "@/lib/member";
 import {
   BriefcaseBusiness, CalendarDays, ChartCandlestick, ChartColumn, Copy, History, LayoutGrid, NotebookPen, Radar, ScrollText, Settings,
   ShieldCheck, Wallet, type LucideIcon,
@@ -36,19 +37,22 @@ function NavIcon({ icon: Icon, tone }: { icon: LucideIcon; tone: string }) {
 }
 
 /** Active-link state needs the URL, so it renders inside Suspense; the fallback is the same nav unhighlighted. */
-export function Sidebar() {
-  return <SidebarNav path={usePathname()} />;
+export function Sidebar({ member }: { member: boolean }) {
+  return <SidebarNav path={usePathname()} member={member} />;
 }
 
-export function SidebarNav({ path }: { path: string }) {
+/** `member`: a member's menu has only the pages open to members; null while that is not known yet, which keeps their places empty. */
+export function SidebarNav({ path, member }: { path: string; member: boolean | null }) {
   return (
     <nav className="flex gap-1 overflow-x-auto p-2 md:flex-col md:overflow-visible menu-top:md:flex-row menu-top:md:overflow-x-auto">
       {NAV.map((n) => {
+        const closed = !forMembers(n.href) || n.soon != null;
+        if (closed && member) return null;
         const active = path === n.href || path.startsWith(n.href + "/");
         const base = "flex shrink-0 items-center gap-2.5 rounded-md px-1.5 py-1 text-sm";
         if (n.soon) {
           return (
-            <span key={n.href} className={`${base} cursor-not-allowed text-muted/60`} title={`${n.label} · chưa có`}>
+            <span key={n.href} className={`${base} ${member == null ? "invisible" : ""} cursor-not-allowed text-muted/60`} title={`${n.label} · chưa có`}>
               <span className="opacity-50"><NavIcon icon={n.icon} tone={n.tone} /></span>
               <span className="hidden lg:inline nav-collapsed:lg:hidden">{n.label}</span>
               <span className="ml-auto hidden rounded bg-panel-2 px-1 text-[0.65rem] lg:inline nav-collapsed:lg:hidden menu-top:lg:hidden!">{n.soon}</span>
@@ -57,7 +61,7 @@ export function SidebarNav({ path }: { path: string }) {
         }
         return (
           <Link key={n.href} href={n.href} aria-current={active ? "page" : undefined} title={n.label}
-            className={`${base} ${active ? "bg-accent/15 text-foreground" : "text-muted hover:bg-panel-2 hover:text-foreground"}`}>
+            className={`${base} ${closed && member == null ? "invisible" : ""} ${active ? "bg-accent/15 text-foreground" : "text-muted hover:bg-panel-2 hover:text-foreground"}`}>
             <NavIcon icon={n.icon} tone={n.tone} />
             <span className="md:hidden lg:inline nav-collapsed:lg:hidden">{n.label}</span>
           </Link>

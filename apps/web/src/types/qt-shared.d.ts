@@ -8,6 +8,14 @@ declare module "@qt/shared/copytrade" {
   export const TASK_STATUSES: string[];
 }
 
+declare module "@qt/shared/member-code" {
+  export function normalizeCode(text: unknown): string | null;
+  export function formatCode(body: string): string;
+  export function newCode(random?: (n: number) => Uint8Array): string;
+  export function codeLogin(text: unknown): Promise<{ email: string; password: string } | null>;
+  export function memberLabel(no: number): string;
+}
+
 declare module "@qt/shared/market" {
   export type SymbolInfo = {
     name: string; group: string; digits: number;

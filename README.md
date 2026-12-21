@@ -60,11 +60,25 @@ Mở http://localhost:3000. Muốn chạy Supabase cục bộ (cần Docker): `n
 2. Environment Variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (Production + Preview).
 3. Kiểm tra: `https://<domain>/api/health` trả `"supabase":"configured"`.
 
-**4. Cấp quyền admin cho chính mình** (SQL Editor của Supabase, sau khi đăng ký tài khoản trên web):
+**4. Tạo tài khoản admin.** Đăng ký tự do đã đóng: chỉ email có trong danh sách admin mới tạo được tài khoản.
 
-```sql
-update public.profiles set role = 'admin' where id = (select id from auth.users where email = '<email của bạn>');
-```
+1. SQL Editor của Supabase, thêm email của bạn vào danh sách (chỉ lưu mã băm):
+
+   ```sql
+   insert into private.admin_emails values (encode(extensions.digest(lower('<email của bạn>'), 'sha256'), 'hex')) on conflict do nothing;
+   ```
+2. Authentication → Users → Add user: nhập đúng email đó và mật khẩu, bật Auto Confirm User. Tài khoản có quyền admin ngay.
+3. Vào web tại `/login?mode=email`.
+
+## Thành viên dùng mã
+
+Thành viên vào app bằng một mã dạng `QT-XXXX-XXXX-XXXX-XXXX`, không phải cho biết tên, email hay số điện thoại.
+
+- **Tạo mã:** ⚙ Quản trị → Thành viên dùng mã: chọn số mã, hạn dùng, số thiết bị, ghi chú. Mã chỉ hiện một lần, hãy chép ngay.
+- **Gia hạn, khoá, cấp lại, xoá:** cũng ở trang đó, theo số thành viên (M-0001, M-0002…). Cấp lại mã giữ nguyên dữ liệu.
+- **Thành viên thấy:** Biểu đồ, Thống kê, Backtest, Radar. Không có Dashboard, Tài khoản MT5, Copy Trading.
+- **Cách hoạt động:** mỗi mã là một tài khoản Supabase ẩn danh; địa chỉ và mật khẩu đăng nhập là hai mã băm của mã (`packages/shared/src/member-code.js`), nên không nơi nào lưu mã. Edge Function `member-codes` tạo tài khoản, migration `*_member_codes.sql` giữ hạn dùng và số thiết bị.
+- **Nói với thành viên:** "không yêu cầu thông tin cá nhân", đừng viết "không thu thập gì": Supabase và Vercel vẫn ghi địa chỉ IP và loại trình duyệt trong nhật ký máy chủ.
 
 ## Luồng phát hành
 

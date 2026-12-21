@@ -23,6 +23,7 @@ const FILES = [
   ["packages/core/src/signal-stats.js", "signal-stats.js"],
   ["packages/core/src/signal-stats-data.js", "signal-stats-data.js"],
   ["packages/shared/src/market.js", "market.js"],
+  ["packages/shared/src/member-code.js", "member-code.js"],
 ];
 const header = (src) => `// GENERATED from ${src} by scripts/vendor-core.mjs. Do not edit: change the source and run the script.\n`;
 

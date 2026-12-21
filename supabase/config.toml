@@ -453,3 +453,7 @@ verify_jwt = false
 
 [functions.pattern-cron]
 verify_jwt = false
+
+# Checks the caller's session itself (auth.getUser), whichever kind of key the project signs tokens with.
+[functions.member-codes]
+verify_jwt = false

@@ -13,8 +13,10 @@ export async function openDb({ seed = true } = {}) {
   await db.exec(`
     create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
     create schema auth; create schema extensions;
-    create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}',
+    create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}', raw_app_meta_data jsonb default '{}',
       created_at timestamptz default now(), last_sign_in_at timestamptz, banned_until timestamptz);
+    create table auth.sessions (id uuid primary key default gen_random_uuid(), user_id uuid not null references auth.users on delete cascade,
+      created_at timestamptz default now(), refreshed_at timestamp);
     create function auth.uid() returns uuid language sql stable as
       $$ select nullif(current_setting('request.jwt.claims', true)::jsonb ->> 'sub', '')::uuid $$;
     grant usage on schema public, auth, extensions to anon, authenticated, service_role;
