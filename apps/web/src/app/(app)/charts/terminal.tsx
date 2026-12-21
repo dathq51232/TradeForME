@@ -14,8 +14,11 @@ import { PatternAlertsButton } from "./pattern-alerts";
 import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
-import { StructureBoard } from "./structure-board";
+import { StructureBoard, useStructureRead } from "./structure-board";
 import { structureRead } from "@qt/core/structure";
+import { elliottPredictions } from "@qt/core/signal-test";
+import { rejectStat, type Verdict } from "@qt/core/signal-stats";
+import { REPAINT_NOTE, VERDICT_SHORT, activeSignals, chipVerdict, dimLayers, layerTag, measuredLine } from "./measured";
 import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
 import { PriceChart, crossStore, rangeStore, type ActiveIndicator, type CrossStore, type HoverLine, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
@@ -34,7 +37,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; /** draw fainter the layers whose signals did no better than a coin on the open timeframe */ dimCoin: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -83,7 +86,7 @@ const CANDLE_PRESETS = [
   { label: "Xanh dương / Cam", up: "#4f8cff", down: "#f5a142" },
   { label: "Xám / Đen", up: "#9aa4b2", down: "#000000" },
 ];
-const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "scalpTrend" | "scalpRight" | "scalpPanels" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
+const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "scalpTrend" | "scalpRight" | "scalpPanels" | "dimCoin" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
   { key: "chart", label: "Mô hình giá", hint: "Tam giác tăng/giảm/cân, tam giác mở rộng (tam giác ngược), nêm, hai đỉnh/hai đáy, vai đầu vai" },
   { key: "wedges", label: "Nêm nhỏ tiếp diễn (báo sớm)", hint: "Sau một nhịp mạnh, giá hồi trong nêm hẹp dần; chấm điểm 0–100 (key level/EMA21, khối lượng, biên độ, RSI) và báo Sẵn sàng trước khi phá" },
   { key: "rejects", label: "Nến đảo chiều tại EMA (Nhấn chìm / Sao Hôm – Sao Mai) + checklist hợp lưu", hint: "Bán: giá hồi lên chạm/xuyên EMA chậm rồi 1) Nhấn chìm giảm: nến tăng, tiếp theo nến giảm thân dài đóng dưới giá mở nến tăng; hoặc 2) Sao Hôm: nến tăng, nến thân nhỏ râu trên dài, rồi nến giảm thân dài đóng dưới nửa thân nến tăng. Mua ngược lại (Nhấn chìm tăng, Sao Mai). Phủ nền đúng các nến của mô hình, chấm điểm 0–100 và checklist 4 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200, volume tăng đột biến" },
@@ -630,6 +633,12 @@ function LivePrice({ bars, live, liveKey, digits }: { bars: Bar[]; live: LiveBar
 function LiveUpdated({ at, live }: { at: number | null; live: LiveBarStore }) {
   const t = Math.max(at ?? 0, useLiveBar(live).at);
   return t ? <span>Cập nhật {new Date(t).toLocaleTimeString("vi-VN")}</span> : null;
+}
+
+/** What a chip's kind of signal scored on the open timeframe, in neutral tones (the chip's colour is its direction). */
+function VerdictTag({ v, note }: { v: Verdict | null; note?: string }) {
+  if (!v && !note) return null;
+  return <span className={`ml-1 whitespace-nowrap font-normal ${v === "edge" ? "text-foreground" : "text-muted"}`}>· {[v ? VERDICT_SHORT[v] : "", note].filter(Boolean).join(", ")}</span>;
 }
 
 /** The market brief reads the open chart live: it alone re-renders with the forming candle. */
@@ -1242,6 +1251,9 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const notInList = Object.keys(SYMBOLS).filter((s) => !watchlist.includes(s));
   const activeTool = TOOLS.find((t) => t.id === tool);
 
+  // structure and phase on every timeframe: shown by the board over the chart, judged by the brief
+  const boardRead = useStructureRead(symbol, tf, bars, auto.depth);
+
   // ---------- automatic chart reading (all in the browser, on the loaded bars) ----------
   // re-read at most every 5 s while the forming candle streams; at once on a new candle, symbol or timeframe
   const rawBars = useSettledBars(data?.bars, live, streamKey, 5000);
@@ -1274,7 +1286,8 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const autoDraw = useMemo<AutoDraw>(() => {
     if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott && !found.breaks.length) return NO_AUTO;
     return {
-      styles: auto.styles,
+      // a layer whose signals did no better than a coin on this timeframe is drawn fainter (signal-stats)
+      styles: auto.dimCoin ? dimLayers(auto.styles, tf) : auto.styles,
       // the three newest patterns that still matter; older ones stay listed only while they are recent
       patterns: [
         ...found.wedges.filter((w) => w.stage !== "expired").slice(0, 3).map((w) => ({ ...w, layer: "wedges" as const, name: `${w.name} ${w.score}đ` })),
@@ -1319,7 +1332,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
         },
       },
     };
-  }, [found, info.digits, auto.waveColor, auto.styles, auto.rejectMa]);
+  }, [found, info.digits, auto.waveColor, auto.styles, auto.rejectMa, auto.dimCoin, tf]);
   // the scalp signal under the crosshair: vertical lines through its two pivots and the signal bar, on the price chart
   // and the RSI chart alike, so a divergence on RSI lines up straight with its candles
   const scalpTrades = found.scalp;
@@ -1357,6 +1370,21 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const patternChips = found.patterns.filter((p) => p.status !== "expired").slice(0, 4);
   const wedgeChips = found.wedges.filter((w) => w.stage !== "expired").slice(0, 3);
   const rejectChips = found.rejects.filter((r) => r.stage !== "failed").slice(0, 3);
+  // what is live now, for the measured conclusion in the brief: only what did better than a coin on its timeframe counts
+  const measured = useMemo(() => {
+    const rb = rawBars ?? [];
+    return activeSignals({
+      tf, tfLabel: tfInfo.label, read: boardRead, lastTime: rb.length ? rb[rb.length - 1].time : 0, bars: rb.length, fmt: (v) => fmt(v, info.digits),
+      rejects: found.rejects, wedges: found.wedges, patterns: found.patterns, candle: found.candles.filter((c) => c.i >= rb.length - 3).at(-1),
+      scalp: found.scalp, elliott: found.elliott,
+    });
+  }, [rawBars, tf, tfInfo.label, boardRead, found, info.digits]);
+  // the measured verdict of each kind of chip on the open timeframe
+  const wedgeV = chipVerdict("wedge", tf), patternV = chipVerdict("pattern", tf), candleV = chipVerdict("candle", tf);
+  const rejectV = (r: { bias: number; confluence: number }) => rejectStat(r.bias < 0 ? "upthrust" : "spring", tf, r.confluence);
+  const wavePrediction = elliottPredictions(found.elliott)[0];
+  const waveV = wavePrediction ? chipVerdict(wavePrediction.kind, tf) : null;
+  const here = `ở ${tfInfo.label}`;
   // the checklist of the newest setup while it is fresh (10 bars), otherwise the conditions as they stand now
   const freshReject = found.rejects[0] && rawBars?.length && found.rejects[0].time >= rawBars[rawBars.length - 1].time - 10 * step ? found.rejects[0] : null;
   const checklist = freshReject
@@ -1509,7 +1537,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             );
           })}
         </ul>
-        <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tfLabel={tfInfo.label} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
+        <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tf={tf} tfLabel={tfInfo.label} measured={measured} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
           onPick={(m) => { setSymbol(m); setTool(null); setSelected(null); }} />
         </div>
       </aside>
@@ -1730,7 +1758,14 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                     <div className="flex items-start gap-1">
                       <label className="flex flex-1 cursor-pointer items-start gap-2 rounded px-1 py-0.5 hover:bg-panel-2">
                         <input type="checkbox" checked={auto[l.key]} onChange={(e) => setAuto((a) => ({ ...a, [l.key]: e.target.checked }))} className="mt-0.5" />
-                        <span><span className="block text-foreground">{l.label}</span><span className="text-muted">{l.hint}</span></span>
+                        <span>
+                          <span className="block text-foreground">{l.label}
+                            {(() => { const t = layerTag(l.key, tf, tfInfo.label); return t && (
+                              <span title={t.title} className={`ml-1.5 inline-block rounded px-1 text-[10px] ${t.tone === "edge" ? "bg-up/15 text-up" : t.tone === "worse" ? "bg-down/15 text-down" : "bg-panel-2 text-muted"}`}>{t.text}</span>
+                            ); })()}
+                          </span>
+                          <span className="text-muted">{l.hint}</span>
+                        </span>
                       </label>
                       {STYLED_LAYERS.has(l.key) && (
                         <button onClick={() => setStyleFor((k) => (k === l.key ? null : (l.key as LayerKey)))} title="Tuỳ chỉnh hiển thị lớp này: độ đậm, độ dày nét, độ dài cạnh"
@@ -1807,6 +1842,12 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                     ))}
                   </span>
                 </div>
+                <label className="flex cursor-pointer items-start gap-2 rounded border-t border-border px-1 pt-1.5 hover:bg-panel-2"
+                  title="Nhãn cạnh mỗi lớp là kết quả đo trên nến thật ở khung đang mở. Lớp nào không hơn tung đồng xu thì vẽ nhạt đi và chip của nó mờ đi; đổi khung, nhãn đổi theo.">
+                  <input type="checkbox" checked={auto.dimCoin} onChange={(e) => setAuto((a) => ({ ...a, dimCoin: e.target.checked }))} className="mt-0.5" />
+                  <span><span className="block text-foreground">Vẽ nhạt lớp không hơn đồng xu {here}</span>
+                    <span className="text-muted">Theo số đo trên nến thật của từng tín hiệu. Vùng đảo chiều và lệnh scalp giữ nguyên độ đậm. <a href="/stats#thanh-tich" className="text-accent hover:underline">Bảng thành tích ›</a></span></span>
+                </label>
                 <p className="px-1 text-muted/80">Nhận diện tự động theo quy tắc, chỉ để tham khảo, không phải tín hiệu giao dịch. Mô hình chỉ được xác nhận khi giá đóng cửa phá qua đường biên.</p>
                 <button onClick={() => setAutoMenu(false)} className="rounded bg-accent px-2 py-1 text-white">Xong</button>
               </div>
@@ -1896,27 +1937,35 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             </PanelToggle>
             {/* folded: one quiet line, how many point up and down, and the one that needs attention now */}
             {(() => {
-              const biases = [...wedgeChips.map((w) => w.bias), ...rejectChips.map((r) => r.bias), ...patternChips.map((p) => p.bias), ...(liveCandle ? [liveCandle.bias] : [])];
-              const up = biases.filter((b) => b > 0).length, down = biases.filter((b) => b < 0).length;
-              const ready = wedgeChips.find((w) => w.stage === "ready");
+              // a reading counts as pointing up or down only where its kind did better than a coin on this timeframe
+              const judged: { bias: number; v: Verdict }[] = [...wedgeChips.map((w) => ({ bias: w.bias, v: wedgeV.verdict })), ...rejectChips.map((r) => ({ bias: r.bias, v: rejectV(r).verdict })),
+                ...patternChips.map((p) => ({ bias: p.bias, v: patternV.verdict })), ...(liveCandle ? [{ bias: liveCandle.bias, v: candleV.verdict }] : [])];
+              const edge = judged.filter((x) => x.v === "edge");
+              const up = edge.filter((x) => x.bias > 0).length, down = edge.filter((x) => x.bias < 0).length;
+              const rest = judged.length - edge.length;
+              const ready = wedgeV.verdict === "edge" ? wedgeChips.find((w) => w.stage === "ready") : undefined;
               return (
                 <span className="hidden items-center gap-2 text-muted pat-collapsed:inline-flex">
                   {up > 0 && <span className="text-up">▲ {up} tăng</span>}
                   {down > 0 && <span className="text-down">▼ {down} giảm</span>}
-                  {biases.length - up - down > 0 && <span>• {biases.length - up - down} trung tính</span>}
+                  {edge.length > 0 && <span title="Loại tín hiệu này từng hơn tung đồng xu khi đo trên nến thật: ở khung đang mở, hoặc với đúng phía và số điều kiện hợp lưu của nó">có lợi thế đo được</span>}
+                  {rest > 0 && <span title="Loại tín hiệu này không hơn tung đồng xu ở khung đang mở khi đo trên nến thật, hoặc chưa đủ mẫu để nói">• {rest} không hơn đồng xu {here}</span>}
                   {ready && <span className={ready.bias > 0 ? "text-up" : "text-down"}>· {ready.name} sẵn sàng vào {fmt(ready.entry ?? 0, info.digits)}</span>}
                 </span>
               );
             })()}
             <span className={`contents pat-collapsed:hidden ${indHidden ? "[&>*]:opacity-50" : ""}`}>
             {found.elliott && (
-              <span className={`rounded border px-1.5 py-0.5 ${found.elliott.stage.startsWith("w") ? (found.elliott.dir > 0 ? "border-up/40 text-up" : "border-down/40 text-down") : "border-warn/40 text-warn"}`}
+              <span className={`rounded border px-1.5 py-0.5 opacity-60 ${found.elliott.stage.startsWith("w") ? (found.elliott.dir > 0 ? "border-up/40 text-up" : "border-down/40 text-down") : "border-warn/40 text-warn"}`}
                 title={[
                   `Điểm phù hợp quy tắc phụ: ${found.elliott.score}`,
                   found.elliott.target ? `${found.elliott.target.label}: ${fmt(found.elliott.target.price, info.digits)}` : "",
+                  wavePrediction && waveV ? `${wavePrediction.label}. ${measuredLine(waveV.cell, waveV.verdict, here)}` : "",
+                  REPAINT_NOTE,
                   "Đếm sóng tự động, có thể đếm lại khi có đỉnh/đáy mới. Chỉ để tham khảo, không phải khuyến nghị.",
                 ].filter(Boolean).join("\n")}>
                 〰 {found.elliott.text}{found.elliott.target ? ` → ${fmt(found.elliott.target.price, info.digits)}` : ""}
+                <VerdictTag v={waveV?.verdict ?? null} note="hay vẽ lại" />
               </span>
             )}
             {auto.elliott && !found.elliott && rawBars?.length ? (
@@ -1929,35 +1978,41 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                 title={[
                   w.reasons.length ? `Điểm ${w.score}/100: ${w.reasons.join(", ")}` : `Điểm ${w.score}/100`,
                   w.entry != null ? `Vào ${fmt(w.entry, info.digits)} · SL ${fmt(w.stop ?? 0, info.digits)} · TP1 ${fmt(w.tp1 ?? 0, info.digits)} · TP2 ${fmt(w.target ?? 0, info.digits)}` : `Đỉnh nêm lúc ${new Date(w.apex * 1000).toLocaleString("vi-VN")}`,
+                  measuredLine(wedgeV.cell, wedgeV.verdict, `${here} (nêm đã phá chạm TP1 trước SL)`),
                   "Chỉ để tham khảo, không phải khuyến nghị.",
                 ].join("\n")}
-                className={`rounded border px-1.5 py-0.5 ${w.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${w.stage === "ready" ? "animate-pulse font-semibold" : ""} ${w.stage === "failed" ? "opacity-60" : ""}`}>
+                className={`rounded border px-1.5 py-0.5 ${w.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${w.stage === "ready" && wedgeV.verdict === "edge" ? "animate-pulse font-semibold" : ""} ${w.stage === "failed" || wedgeV.verdict !== "edge" ? "opacity-60" : ""}`}>
                 ◢ {w.name} · {STATUS_VI[w.status] ?? w.status} · {w.score}đ{w.entry != null ? ` · vào ${fmt(w.entry, info.digits)} SL ${fmt(w.stop ?? 0, info.digits)}` : ""}
+                <VerdictTag v={wedgeV.verdict} />
               </span>
             ))}
-            {rejectChips.map((r) => (
+            {rejectChips.map((r) => { const m = rejectV(r); return (
               <span key={`${r.kind}${r.time}`}
                 title={[
                   `EMA${auto.rejectMa} ${fmt(r.ma, info.digits)} · đỉnh/đáy chạm ${fmt(r.peak, info.digits)} lúc ${new Date(r.time * 1000).toLocaleString("vi-VN")}`,
                   ...r.checks.map((c) => `${c.ok ? "✓" : "✗"} ${c.label}: ${c.detail}`),
                   r.reasons.length ? `Điểm ${r.score}/100: ${r.reasons.join(", ")}` : `Điểm ${r.score}/100`,
                   r.entry != null ? `Vào ${fmt(r.entry, info.digits)} · SL ${fmt(r.stop ?? 0, info.digits)} · TP 2R ${fmt(r.target ?? 0, info.digits)}` : "",
+                  measuredLine(m.cell, m.verdict, m.by === "confluence" ? `(phía ${r.bias < 0 ? "bán" : "mua"}, hợp lưu ${r.confluence}/${r.checks.length}, chạm 2R trước SL)` : `${here} (chạm 2R trước SL)`),
                   "Chỉ để tham khảo, không phải khuyến nghị.",
                 ].join("\n")}
-                className={`rounded border px-1.5 py-0.5 ${r.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${r.stage === "failed" ? "opacity-50" : ""}`}>
+                className={`rounded border px-1.5 py-0.5 ${r.bias > 0 ? "border-up/40 text-up" : "border-down/40 text-down"} ${r.stage === "failed" ? "opacity-50" : m.verdict !== "edge" ? "opacity-60" : ""}`}>
                 ▣ {r.name}{auto.rejectMa} · {r.stage === "confirmed" ? "đã xác nhận" : "đã chạm SL"} · {r.checks.map((c) => (c.ok ? "✓" : "✗")).join("")} {r.confluence}/{r.checks.length} · {r.score}đ{r.entry != null ? ` · vào ${fmt(r.entry, info.digits)} SL ${fmt(r.stop ?? 0, info.digits)}` : ""}
+                <VerdictTag v={m.verdict} />
               </span>
-            ))}
+            ); })}
             {patternChips.map((p) => (
-              <span key={`${p.kind}${p.start}`} title={`${new Date(p.start * 1000).toLocaleString("vi-VN")} → ${new Date(p.end * 1000).toLocaleString("vi-VN")}${p.target != null ? ` · mục tiêu ${fmt(p.target, info.digits)}` : ""}`}
-                className={`rounded border px-1.5 py-0.5 ${p.bias > 0 ? "border-up/40 text-up" : p.bias < 0 ? "border-down/40 text-down" : "border-warn/40 text-warn"}`}>
+              <span key={`${p.kind}${p.start}`} title={`${new Date(p.start * 1000).toLocaleString("vi-VN")} → ${new Date(p.end * 1000).toLocaleString("vi-VN")}${p.target != null ? ` · mục tiêu ${fmt(p.target, info.digits)}` : ""}\n${measuredLine(patternV.cell, patternV.verdict, `${here} (mô hình đã phá tới mục tiêu)`)}`}
+                className={`rounded border px-1.5 py-0.5 ${p.bias > 0 ? "border-up/40 text-up" : p.bias < 0 ? "border-down/40 text-down" : "border-warn/40 text-warn"} ${patternV.verdict !== "edge" ? "opacity-60" : ""}`}>
                 ◆ {p.name} · {STATUS_VI[p.status]}{p.target != null ? ` → ${fmt(p.target, info.digits)}` : ""}
+                <VerdictTag v={patternV.verdict} />
               </span>
             ))}
             {liveCandle && (
-              <span className={`rounded border px-1.5 py-0.5 ${liveCandle.bias > 0 ? "border-up/40 text-up" : liveCandle.bias < 0 ? "border-down/40 text-down" : "border-border text-muted"}`}
-                title="Mô hình nến trên 3 nến gần nhất (nến cuối có thể chưa đóng)">
+              <span className={`rounded border px-1.5 py-0.5 ${liveCandle.bias > 0 ? "border-up/40 text-up" : liveCandle.bias < 0 ? "border-down/40 text-down" : "border-border text-muted"} ${candleV.verdict !== "edge" ? "opacity-60" : ""}`}
+                title={`Mô hình nến trên 3 nến gần nhất (nến cuối có thể chưa đóng)\n${measuredLine(candleV.cell, candleV.verdict, here)}`}>
                 🕯 {liveCandle.name}
+                <VerdictTag v={candleV.verdict} />
               </span>
             )}
             </span>
@@ -2012,7 +2067,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             live={live} liveKey={streamKey} htf={htf} />
           {dockMode === "float" && dockPanels}
           {auto.structure && !indHidden && !loading && bars.length > 0 && (
-            <StructureBoard symbol={symbol} tf={tf} bars={bars} live={live} liveKey={streamKey} digits={info.digits} depth={auto.depth} chart={chartApi} onPick={setTf} />
+            <StructureBoard symbol={symbol} tf={tf} read={boardRead} live={live} liveKey={streamKey} digits={info.digits} chart={chartApi} onPick={setTf} />
           )}
           {auto.scalp && !indHidden && <ScalpHoverCard cross={cross} trades={scalpTrades} step={scalpStep} digits={info.digits} />}
           {loading && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm text-muted">Đang tải {symbol}…</div>}

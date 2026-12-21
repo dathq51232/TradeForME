@@ -17,6 +17,11 @@ const FILES = [
   ["packages/core/src/patterns.js", "patterns.js"],
   ["packages/core/src/trend.js", "trend.js"],
   ["packages/core/src/phase.js", "phase.js"],
+  ["packages/core/src/structure.js", "structure.js"],
+  ["packages/core/src/elliott.js", "elliott.js"],
+  ["packages/core/src/signal-test.js", "signal-test.js"],
+  ["packages/core/src/signal-stats.js", "signal-stats.js"],
+  ["packages/core/src/signal-stats-data.js", "signal-stats-data.js"],
   ["packages/shared/src/market.js", "market.js"],
 ];
 const header = (src) => `// GENERATED from ${src} by scripts/vendor-core.mjs. Do not edit: change the source and run the script.\n`;

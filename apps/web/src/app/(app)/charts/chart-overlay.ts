@@ -208,7 +208,7 @@ export const LAYER_DEFAULTS: Partial<Record<LayerKey, Partial<LayerStyle>>> = { 
 /** A layer's style: its defaults, then what the user set. */
 export const layerStyleOf = (k: LayerKey, styles?: Partial<Record<LayerKey, LayerStyle>>): LayerStyle =>
   ({ ...LAYER_STYLE_DEFAULT, ...LAYER_DEFAULTS[k], ...styles?.[k] });
-const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott", "structure"];
+export const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott", "structure"];
 const LINE_DASHES = new Set<string>(["solid", "dashed", "dotted"]);
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const isHex = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);

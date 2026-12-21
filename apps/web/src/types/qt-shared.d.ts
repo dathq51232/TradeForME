@@ -267,6 +267,46 @@ declare module "@qt/core/signal-test" {
   export const CONFLUENCE_IDS: ConfluenceId[];
   export function signalTest(bars: Bar[], opts?: SignalTestOptions): SignalTestResult;
   export function summarize(signals: Signal[]): Partial<Record<SignalKind, KindSummary>>;
+  /** What an Elliott count predicts now, each with the level that proves it right and the one that proves it wrong. */
+  export function elliottPredictions(count: import("@qt/core/elliott").ElliottCount | null, opts?: SignalTestOptions["predict"]):
+    { kind: "wave4" | "top" | "waveC" | "resume"; key: string; dir: 1 | -1; hit: number; fail: number; label: string }[];
+}
+
+declare module "@qt/core/signal-stats" {
+  export type SignalId = "structure" | "phase" | "upthrust" | "spring" | "scalp" | "div" | "hiddenDiv" | "candle" | "wedge" | "pattern" | "wave4" | "top" | "waveC" | "resume";
+  export type Verdict = "edge" | "coin" | "worse" | "few";
+  /** One measured cell: n readings, the rate that came true, the coin's rate with the same levels (null for the
+   * scalp, counted in R), mean result in risk units, z standard errors from the coin, the edge in the first 60% and
+   * the last 40% of each history, and [markets with a positive edge, markets]. */
+  export type StatCell = { n: number; rate: number; coin: number | null; r: number; z: number; h: [number | null, number | null]; m: [number, number] };
+  export type SignalStats = {
+    measured: string; candles: number; signals: number; barrierAtr: number; horizon: number;
+    cells: Record<SignalId, Partial<Record<string, StatCell>>>; all: Record<SignalId, StatCell | null>;
+    strong: { strong: StatCell; plain: StatCell }; late: Record<string, StatCell>;
+    confluence: Record<"upthrust" | "spring", Partial<Record<string, StatCell>>>;
+    elliottRepaintPer100: number | null;
+  };
+  export const SIGNAL_STATS: SignalStats;
+  export const SIGNAL_INFO: Record<SignalId, { label: string; goal: string; layer: string | null }>;
+  export const SIGNAL_IDS: SignalId[];
+  export const STAT_TFS: string[];
+  export const VERDICT_LABEL: Record<Verdict, string>;
+  export const MIN_SAMPLE: number;
+  export const LAYER_SIGNALS: Record<string, SignalId[]>;
+  /** Bars after a structure break during which the measured edge is still there. */
+  export const STRUCTURE_LATE_BARS: number;
+  export function signalStat(id: SignalId, tf: string): StatCell | null;
+  export function verdictOf(cell: StatCell | null | undefined): Verdict;
+  export function signalVerdict(id: SignalId, tf: string): Verdict;
+  export function statText(cell: StatCell | null | undefined): string;
+  export function rejectStat(id: "upthrust" | "spring", tf: string, confluence?: number | null): { cell: StatCell | null; verdict: Verdict; by: "confluence" | "tf" };
+  export function layerVerdict(layer: string, tf: string): Verdict | null;
+  export function scoreRows(): { id: SignalId; label: string; goal: string; layer: string | null; all: StatCell | null; cells: { tf: string; cell: StatCell | null; verdict: Verdict }[] }[];
+  /** A signal that is live now: `strong` a structure break with the RSI past 30 / 70 its way, `confluence` the
+   * conditions a reversal candle met, `repaints` a reading that may be redrawn later (never counted). */
+  export type ActiveSignal = { id: SignalId; tf: string; dir: 1 | -1; text: string; strong?: boolean; confluence?: number; repaints?: boolean };
+  export type JudgedSignal = ActiveSignal & { cell: StatCell | null; verdict: Verdict; stat: string };
+  export function conclusion(active: ActiveSignal[]): { state: "none" | "up" | "down" | "mixed"; counted: JudgedSignal[]; ignored: JudgedSignal[] };
 }
 
 declare module "@qt/core/backtest" {

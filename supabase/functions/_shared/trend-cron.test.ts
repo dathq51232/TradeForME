@@ -84,8 +84,10 @@ test("right after the daily close: followers get the note and Telegram, once", a
   assert.equal(r.status, 200, JSON.stringify(r.body));
   assert.equal(r.body.trend.symbols, 2);
   assert.ok(r.body.trend.events >= 1);
-  // Bob's XAUUSD has no fake source here: its error is reported and BTC still runs
-  assert.deepEqual(r.body.errors.filter((e: string) => !e.startsWith("XAUUSD")), []);
+  // only BTC daily candles have a fake source here: Bob's XAUUSD and the signal log's other markets and timeframes
+  // report their errors, and the daily BTC read the trend needs still runs
+  assert.deepEqual(r.body.errors.filter((e: string) => e.startsWith("BTCUSD 1D")), []);
+  assert.ok(r.body.errors.some((e: string) => e.startsWith("XAUUSD 1D")));
   const a = await notes(ALICE);
   assert.ok(a.some((n) => /^BTCUSD D1: (Golden|Death) cross/.test(n.title)), JSON.stringify(a));
   assert.equal((await notes(BOB)).length, 0, "Bob follows XAUUSD only");

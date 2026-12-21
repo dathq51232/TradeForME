@@ -144,21 +144,33 @@ function groupRate(tfs: string[]) {
   return n ? hit / n : NaN;
 }
 
-export function StructureBoard({ symbol, tf, bars, live, liveKey, digits, depth, chart, onPick }: {
-  symbol: string; tf: string; bars: Bar[]; live: LiveBarStore; liveKey: string; digits: number; depth: number;
+export type BoardRead = {
+  tf: string; label: string; state: "loading" | "error" | "ok" | "short"; phase: PhaseSummary | null; st: StructureSummary | null;
+  /** open time of the newest bar read (the forming candle), 0 before any */
+  lastTime: number;
+};
+/**
+ * Structure and phase of `symbol` on every board timeframe: the open timeframe from the chart's own bars, the others
+ * fetched and refreshed every minute. Read once in the terminal, shown by the board and judged by the brief.
+ */
+export function useStructureRead(symbol: string, tf: string, bars: Bar[], depth: number): BoardRead[] {
+  const fetched = useBoardBars(symbol, tf);
+  return useMemo(() => BOARD_TFS.map(({ tf: t, label }): BoardRead => {
+    const src = t === tf ? bars : fetched[t];
+    if (src === undefined) return { tf: t, label, state: "loading", phase: null, st: null, lastTime: 0 };
+    if (src === "error") return { tf: t, label, state: "error", phase: null, st: null, lastTime: 0 };
+    const phase = phaseSummary(src), st = structureSummary(src, { depth });
+    return { tf: t, label, state: phase || st?.breaks ? "ok" : "short", phase, st, lastTime: src.length ? src[src.length - 1].time : 0 };
+  }), [bars, fetched, tf, depth]);
+}
+
+export function StructureBoard({ symbol, tf, read, live, liveKey, digits, chart, onPick }: {
+  symbol: string; tf: string; read: BoardRead[]; live: LiveBarStore; liveKey: string; digits: number;
   chart: RefObject<ChartHandle | null>; onPick: (tf: string) => void;
 }) {
   // null: follow the chart's size (open on a roomy chart, header and alerts only on a small one)
   const [picked, setOpen] = useState<boolean | null>(null);
-  const fetched = useBoardBars(symbol, tf);
   const price = useLivePrice(live, liveKey);
-  const read = useMemo(() => BOARD_TFS.map(({ tf: t, label }) => {
-    const src = t === tf ? bars : fetched[t];
-    if (src === undefined) return { tf: t, label, state: "loading" as const, phase: null, st: null };
-    if (src === "error") return { tf: t, label, state: "error" as const, phase: null, st: null };
-    const phase = phaseSummary(src), st = structureSummary(src, { depth });
-    return { tf: t, label, state: phase || st?.breaks ? "ok" as const : "short" as const, phase, st };
-  }), [bars, fetched, tf, depth]);
   const rows: Row[] = useMemo(() => read.map((r) => {
     const hit = price != null ? structureLive(r.st, price) : null;
     const last = r.st?.last;

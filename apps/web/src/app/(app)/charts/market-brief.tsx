@@ -7,15 +7,20 @@ import { ema, rsiOf } from "@qt/core/indicators";
 import { closeLevels } from "@qt/core/patterns";
 import type { ElliottCount } from "@qt/core/elliott";
 import type { ConfluenceItem } from "@qt/core/patterns";
+import { SIGNAL_STATS, VERDICT_LABEL, conclusion, signalStat, statText, verdictOf, type ActiveSignal, type JudgedSignal } from "@qt/core/signal-stats";
+import { REPAINT_NOTE } from "./measured";
 
 /** The Upthrust / Spring confluence checklist shown under the reading (built in terminal.tsx). */
 export type BriefChecklist = { title: string; bias: number; items: ConfluenceItem[]; count: number; trendSrc: string; symbol?: string };
 
-// The right-hand panel under the watchlist: a live reading of the open chart (rule-based, recomputed on every price
-// update) and the long-term trend board of the main markets (daily closes, EMA50 / EMA200, same rules as the alerts).
+// The right-hand panel under the watchlist: a live reading of the open chart and the long-term trend board of the
+// main markets (daily closes, EMA50 / EMA200, same rules as the alerts).
+// The conclusion at the top is not a vote: it counts only the signals that are live now and whose kind did better
+// than a coin on its own timeframe when measured on real candles (@qt/core/signal-stats). With none, it says there is
+// no measured edge. Trend, EMA and RSI lines below it are context and decide nothing.
 export const TREND_MARKETS = ["XAUUSD", "XAGUSD", "WTI", "BRENT", "BTCUSD"];
 type Row = TrendSummary | null | "error";
-type Line = { icon: string; text: string; tone: "up" | "down" | "side" | "muted"; vote?: number };
+type Line = { icon: string; text: string; tone: "up" | "down" | "side" | "muted" };
 
 const TONE = { up: "text-up", down: "text-down", side: "text-warn", muted: "text-muted" } as const;
 const ARROW = { up: "▲", down: "▼", side: "◆" } as const;
@@ -45,12 +50,12 @@ function useTrendBoard(symbol: string) {
   return rows;
 }
 
-/** The live reading: one short line per signal, each voting up (+1), down (-1) or neither. */
+/** Context of the open chart, one short line each: the long-term trend, the moving averages, the RSI, the Elliott count, the nearest levels. */
 function buildBrief(bars: Bar[], digits: number, tfLabel: string, daily: Row | undefined, elliott: ElliottCount | null): Line[] {
   const out: Line[] = [];
   if (daily && daily !== "error") {
     out.push({
-      icon: ARROW[daily.state], tone: daily.state, vote: daily.state === "up" ? 1 : daily.state === "down" ? -1 : 0,
+      icon: ARROW[daily.state], tone: daily.state,
       text: `Dài hạn: ${daily.label.toLowerCase()} từ ${day(daily.since)} · đóng cửa ${pct(daily.distPct)} so với EMA200 ngày`,
     });
   }
@@ -63,24 +68,26 @@ function buildBrief(bars: Bar[], digits: number, tfLabel: string, daily: Row | u
   if (Number.isFinite(f) && Number.isFinite(s)) {
     const st = price > f && f > s ? "up" : price < f && f < s ? "down" : "side";
     out.push({
-      icon: ARROW[st], tone: st, vote: st === "up" ? 1 : st === "down" ? -1 : 0,
+      icon: ARROW[st], tone: st,
       text: `Ngắn hạn ${tfLabel}: ${st === "up" ? "tăng, giá trên EMA20 > EMA50" : st === "down" ? "giảm, giá dưới EMA20 < EMA50" : "giằng co quanh EMA20/EMA50"} · EMA50 ${slope >= 0 ? "dốc lên" : "dốc xuống"} ${Math.abs(slope).toFixed(2)}%`,
     });
   }
   const r = rsiOf(close, 14);
   const rv = r[r.length - 1];
   if (Number.isFinite(rv)) {
-    const [txt, tone, vote] = rv >= 70 ? ["quá mua, dễ chững lại", "side", 0] as const
-      : rv <= 30 ? ["quá bán, dễ hồi lên", "side", 0] as const
-      : rv >= 55 ? ["nghiêng tăng", "up", 1] as const
-      : rv <= 45 ? ["nghiêng giảm", "down", -1] as const
-      : ["trung tính", "muted", 0] as const;
-    out.push({ icon: "◎", tone, vote, text: `RSI ${tfLabel} ${rv.toFixed(0)}: ${txt}` });
+    // a plain description, no "dễ hồi lên / dễ chững lại": that was never measured, and at structure breaks an RSI
+    // past 30 / 70 went with the move more often than against it
+    const [txt, tone] = rv >= 70 ? ["trên 70", "up"] as const
+      : rv <= 30 ? ["dưới 30", "down"] as const
+      : rv >= 55 ? ["trên 55", "up"] as const
+      : rv <= 45 ? ["dưới 45", "down"] as const
+      : ["quanh 50", "muted"] as const;
+    out.push({ icon: "◎", tone, text: `RSI ${tfLabel} ${rv.toFixed(0)}: ${txt}` });
   }
   if (elliott) {
-    const vote = elliott.stage === "w3" || elliott.stage === "w5" ? elliott.dir : elliott.stage === "A" || elliott.stage === "C" ? -elliott.dir : 0;
+    const lean = elliott.stage === "w3" || elliott.stage === "w5" ? elliott.dir : elliott.stage === "A" || elliott.stage === "C" ? -elliott.dir : 0;
     out.push({
-      icon: "〰", tone: vote > 0 ? "up" : vote < 0 ? "down" : "side", vote,
+      icon: "〰", tone: lean > 0 ? "up" : lean < 0 ? "down" : "side",
       text: `Elliott: ${elliott.text}${elliott.target ? ` · ${elliott.target.label} ≈ ${fmt(elliott.target.price, digits)}` : ""}`,
     });
   }
@@ -95,15 +102,15 @@ function buildBrief(bars: Bar[], digits: number, tfLabel: string, daily: Row | u
   return out;
 }
 
-export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, checklist, onPick }: {
-  symbol: string; tfLabel: string; bars: Bar[]; digits: number; elliott: ElliottCount | null; checklist?: BriefChecklist | null;
+export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes, checklist, measured, onPick }: {
+  symbol: string; tf: string; tfLabel: string; bars: Bar[]; digits: number; elliott: ElliottCount | null; checklist?: BriefChecklist | null;
+  /** the signals live now (terminal.tsx: activeSignals), judged here by their measured track record */
+  measured: ActiveSignal[];
   quotes: Record<string, { price: number; changePct: number } | null | undefined>; onPick: (symbol: string) => void;
 }) {
   const rows = useTrendBoard(symbol);
   const lines = useMemo(() => buildBrief(bars, digits, tfLabel, rows[symbol], elliott), [bars, digits, tfLabel, rows, symbol, elliott]);
-  const score = lines.reduce((a, l) => a + (l.vote ?? 0), 0);
-  const votes = lines.filter((l) => l.vote !== undefined).length;
-  const bias = score >= 2 ? "up" : score <= -2 ? "down" : "side";
+  const verdict = useMemo(() => conclusion(measured), [measured]);
   const last = bars[bars.length - 1];
 
   return (
@@ -113,12 +120,11 @@ export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, ch
           <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-up opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-up" /></span>
           <span className="font-medium text-foreground">Nhận định realtime · {symbol} {tfLabel}</span>
         </div>
+        <ConclusionCard c={verdict} price={last ? fmt(last.close, digits) : ""} />
         {lines.length ? (
           <>
-            <div className={`rounded border px-2 py-1 font-medium ${bias === "up" ? "border-up/40 bg-up/10 text-up" : bias === "down" ? "border-down/40 bg-down/10 text-down" : "border-warn/40 bg-warn/10 text-warn"}`}
-              title="Cộng các tín hiệu bên dưới: mỗi tín hiệu tăng +1, giảm −1. Từ +2 là nghiêng tăng, từ −2 là nghiêng giảm.">
-              {ARROW[bias]} Tổng hợp: {bias === "up" ? "nghiêng tăng" : bias === "down" ? "nghiêng giảm" : "trung tính / chờ xác nhận"} ({score >= 0 ? "+" : ""}{score}/{votes})
-              {last && <span className="float-right font-mono font-normal">{fmt(last.close, digits)}</span>}
+            <div className="text-muted" title="Xu hướng dài hạn, đường trung bình, RSI, số đếm Elliott và mức giá gần nhất: để biết giá đang ở đâu. Đây là mô tả, không phải tín hiệu đã đo, nên không quyết định kết luận.">
+              Bối cảnh <span className="text-muted/70">(không tính vào kết luận)</span>
             </div>
             <ul className="grid gap-1">
               {lines.map((l) => (
@@ -133,7 +139,7 @@ export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, ch
         <p className="text-muted/70">Tự động theo quy tắc, cập nhật theo từng giá. Chỉ để tham khảo, không phải khuyến nghị.</p>
       </section>
 
-      <PhaseCard bars={bars} digits={digits} tfLabel={tfLabel} />
+      <PhaseCard bars={bars} digits={digits} tf={tf} tfLabel={tfLabel} />
 
       {checklist && <ChecklistCard c={checklist} />}
 
@@ -172,15 +178,54 @@ export function MarketBrief({ symbol, tfLabel, bars, digits, elliott, quotes, ch
   );
 }
 
+const VERDICT_BOX = {
+  up: "border-up/40 bg-up/10 text-up", down: "border-down/40 bg-down/10 text-down",
+  mixed: "border-warn/40 bg-warn/10 text-warn", none: "border-border bg-panel-2 text-muted",
+} as const;
+const VERDICT_HEAD = { up: "▲ Nghiêng tăng · lợi thế nhỏ", down: "▼ Nghiêng giảm · lợi thế nhỏ", mixed: "◆ Trái chiều · chưa có lợi thế", none: "◆ Chưa có lợi thế đo được" } as const;
+
+/**
+ * The one conclusion: which way the live signals with a measured edge point, each with its own measured figures; the
+ * other live signals are listed under it with what they scored. No measured edge is the normal state.
+ */
+function ConclusionCard({ c, price }: { c: ReturnType<typeof conclusion>; price: string }) {
+  const item = (r: JudgedSignal) => (
+    <li key={`${r.id}${r.tf}${r.text}`} className="flex gap-1.5 leading-snug">
+      <span className={`w-3 shrink-0 text-center ${r.dir > 0 ? "text-up" : "text-down"}`}>{r.dir > 0 ? "▲" : "▼"}</span>
+      <span><span className="text-foreground/90">{r.text}</span><span className="block text-muted">{r.stat}{r.repaints ? " · hay vẽ lại" : ""} → {VERDICT_LABEL[r.verdict]}</span></span>
+    </li>
+  );
+  return (
+    <div className="grid gap-1" aria-label="Kết luận theo số đo">
+      <div className={`rounded border px-2 py-1 font-medium ${VERDICT_BOX[c.state]}`}
+        title={`Chỉ tính những tín hiệu đang bật mà loại của nó, ở đúng khung của nó, từng hơn tung đồng xu khi đo trên ${SIGNAL_STATS.candles.toLocaleString("vi-VN")} nến thật (đo ngày ${SIGNAL_STATS.measured.split("-").reverse().join("/")}). Lợi thế đo được chỉ vài điểm phần trăm, chưa tính phí và spread.`}>
+        {VERDICT_HEAD[c.state]}
+        {price && <span className="float-right font-mono font-normal">{price}</span>}
+      </div>
+      {c.counted.length > 0 ? <ul className="grid gap-1">{c.counted.map(item)}</ul>
+        : <p className="text-muted">Không tín hiệu nào đang bật từng hơn tung đồng xu ở khung của nó. Đây là trạng thái thường gặp nhất.</p>}
+      {c.ignored.length > 0 && (
+        <details className="text-muted">
+          <summary className="cursor-pointer hover:text-foreground">{c.ignored.length} tín hiệu khác đang bật, không tính</summary>
+          <ul className="mt-1 grid gap-1">{c.ignored.map(item)}</ul>
+          {c.ignored.some((r) => r.repaints) && REPAINT_NOTE && <p className="mt-1 text-muted/70">{REPAINT_NOTE}</p>}
+        </details>
+      )}
+      <a href="/stats#thanh-tich" className="text-[11px] text-accent hover:underline">Bảng thành tích đo thật của từng tín hiệu ›</a>
+    </div>
+  );
+}
+
 const when = (t: number) => new Date(t * 1000).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 /**
  * The market phase of the open chart (the "Giai đoạn thị trường" indicator with its default settings): up, down or
  * sideways, since when, the level that would change it, and the last signal.
  */
-function PhaseCard({ bars, digits, tfLabel }: { bars: Bar[]; digits: number; tfLabel: string }) {
+function PhaseCard({ bars, digits, tf, tfLabel }: { bars: Bar[]; digits: number; tf: string; tfLabel: string }) {
   const p: PhaseSummary | null = useMemo(() => phaseSummary(bars), [bars]);
   if (!p) return null;
+  const cell = signalStat("phase", tf), v = verdictOf(cell);
   const tone = p.state === 1 ? "up" : p.state === -1 ? "down" : "side";
   const buf = PHASE_DEFAULTS.breakAtr * p.atr;
   return (
@@ -204,6 +249,9 @@ function PhaseCard({ bars, digits, tfLabel }: { bars: Bar[]; digits: number; tfL
         ) : null}
         {p.last && <li className="text-muted">Tín hiệu gần nhất: {eventText(p.last)} · {when(p.last.time)}</li>}
       </ul>
+      <p className={v === "edge" ? "text-foreground/80" : "text-muted/70"} title="Sau nến phá vỡ hộp, giá đi tiếp 1,5 ATR theo hướng phá trước khi quay lại 1,5 ATR: bao nhiêu lần, so với một lần vào ngẫu nhiên trên cùng dữ liệu">
+        Đo thực tế phá vỡ hộp ở {tfLabel}: {statText(cell)} → {VERDICT_LABEL[v]}
+      </p>
     </section>
   );
 }
@@ -212,6 +260,8 @@ function PhaseCard({ bars, digits, tfLabel }: { bars: Bar[]; digits: number; tfL
 function ChecklistCard({ c }: { c: BriefChecklist }) {
   const total = c.items.length, full = c.count === total;
   const side = c.bias < 0 ? "down" : "up";
+  // what this many conditions were worth on this side, measured on real candles
+  const cell = SIGNAL_STATS.confluence[c.bias < 0 ? "upthrust" : "spring"][String(c.count)] ?? null, v = verdictOf(cell);
   return (
     <section className="grid gap-1.5" aria-label="Checklist hợp lưu">
       <div className="flex items-baseline justify-between">
@@ -234,7 +284,10 @@ function ChecklistCard({ c }: { c: BriefChecklist }) {
           </li>
         ))}
       </ul>
-      <p className="text-muted/70">Đủ {total}/{total} là hợp lưu mạnh nhất. Chỉ để tham khảo, không phải khuyến nghị.</p>
+      <p className={v === "edge" ? "text-foreground/80" : "text-muted/70"} title="Nến đảo chiều tại EMA chạm mục tiêu 2R trước điểm dừng: bao nhiêu lần, so với một lần vào ngẫu nhiên với cùng mục tiêu và điểm dừng">
+        Đo thực tế phía {c.bias < 0 ? "bán" : "mua"} với {c.count}/{total} điều kiện: {statText(cell)} → {VERDICT_LABEL[v]}
+      </p>
+      <p className="text-muted/70">Chỉ để tham khảo, không phải khuyến nghị.</p>
     </section>
   );
 }
