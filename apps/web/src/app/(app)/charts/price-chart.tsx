@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
-  createChart, createSeriesMarkers, CandlestickSeries, BarSeries, AreaSeries, HistogramSeries, LineSeries, PriceScaleMode,
+  createChart, createSeriesMarkers, CandlestickSeries, BarSeries, AreaSeries, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
   type IChartApi, type ISeriesApi, type IPriceLine, type UTCTimestamp, type SeriesMarker, type Time, type SeriesType, type LineStyle, type Logical,
 } from "lightweight-charts";
 import { BY_ID, compute } from "@qt/core/indicators";
@@ -10,6 +10,24 @@ import { htfCandles } from "./feed";
 import { ChartOverlay, PRICE_LINE_DEFAULT, SHAPE_POINTS, STATUS_TEXT, TimeIndex, chartTheme, luminance, type OutputStyle, type ChartTheme, type AutoDraw, type ChartStyle, type HandlePart, type ChartEvent, type Pt, type Shape, type ShapeKind } from "./chart-overlay";
 
 export type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
+
+// The clock on the time axis and under the crosshair is the machine's local time, the same one every panel beside the
+// chart shows (a signal's time, the last update): the library's own labels are UTC, hours away from them. The marks
+// for a day, a month and a year stay as the library writes them, on the UTC date a daily candle opens on.
+const two = (n: number) => String(n).padStart(2, "0");
+function tickLabel(time: Time, type: TickMarkType): string | null {
+  if (typeof time !== "number" || (type !== TickMarkType.Time && type !== TickMarkType.TimeWithSeconds)) return null;
+  const d = new Date(time * 1000);
+  return `${two(d.getHours())}:${two(d.getMinutes())}${type === TickMarkType.TimeWithSeconds ? `:${two(d.getSeconds())}` : ""}`;
+}
+/** The time under the crosshair: date and local time on an intraday chart, the candle's own date on a daily one. */
+function crossLabel(time: Time, barSeconds: number): string {
+  if (typeof time !== "number") return typeof time === "string" ? time : `${two(time.day)}/${two(time.month)}/${time.year}`;
+  const d = new Date(time * 1000);
+  return barSeconds >= 86400
+    ? d.toLocaleDateString("vi-VN", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" })
+    : `${two(d.getDate())}/${two(d.getMonth() + 1)}/${d.getFullYear()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
 /** styles: per output key, the user's colour, width and dash (see OutputStyle) */
 export type ActiveIndicator = { uid: string; id: string; params: Record<string, unknown>; styles?: Record<string, OutputStyle> };
 const LINE_STYLE: Record<NonNullable<OutputStyle["dash"]>, LineStyle> = { solid: 0, dotted: 1, dashed: 2 } as Record<NonNullable<OutputStyle["dash"]>, LineStyle>;
@@ -283,7 +301,8 @@ function PriceChartView(props: Props) {
       layout: { background: { color: C.bg }, textColor: C.text, fontFamily: "var(--font-geist-sans), system-ui", panes: { separatorColor: C.border, separatorHoverColor: "rgba(79,140,255,0.45)", enableResize: true }, attributionLogo: false },
       grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
       rightPriceScale: { borderColor: C.border },
-      timeScale: { borderColor: C.border, timeVisible: true, secondsVisible: false, rightOffset: 12 },
+      timeScale: { borderColor: C.border, timeVisible: true, secondsVisible: false, rightOffset: 12, tickMarkFormatter: tickLabel },
+      localization: { timeFormatter: (t: Time) => crossLabel(t, live.current.barSeconds) },
       crosshair: { mode: 0 },
     });
     const o = overlay.current;

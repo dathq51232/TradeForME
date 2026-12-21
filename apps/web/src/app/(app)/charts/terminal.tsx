@@ -12,7 +12,7 @@ import { DOCK_LABELS, PANE_PCTS, SCREEN_DEFAULT, SIZE_DEFAULT, SIZE_LIMITS, clam
 import { DragHandle } from "@/components/drag-handle";
 import { PatternAlertsButton } from "./pattern-alerts";
 import { TrendAlertsButton } from "./trend-alerts";
-import { MarketBrief } from "./market-brief";
+import { MarketBrief, TREND_MARKETS, TrendChip, useTrendBoard } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
 import { StructureBoard, useStructureRead } from "./structure-board";
 import { structureRead } from "@qt/core/structure";
@@ -210,7 +210,9 @@ function ScalpSignal({ t, digits, symbol, risk }: { t: ScalpTrade; digits: numbe
   const size = sizeFor(t, risk, symbol);
   const wide = t.risk > WIDE_ATR * t.atr;
   return (
-    <div className="grid gap-0.5 border-t border-border px-2 py-1.5 font-mono">
+    // a wide panel (the row under the chart) puts the reasons beside the numbers instead of under them
+    <div className="grid gap-x-4 gap-y-1 border-t border-border px-2 py-1.5 font-mono @2xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+      <div className="grid content-start gap-0.5">
       <div className="flex justify-between">
         <span className={`font-sans font-medium ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲" : "▼"} {t.name}</span>
         <span className={live ? "text-accent" : "text-muted"}>{live ? SCALP_STATUS[t.status] : fmtR(t.r)}</span>
@@ -234,8 +236,11 @@ function ScalpSignal({ t, digits, symbol, risk }: { t: ScalpTrade; digits: numbe
       {size?.overRisk && <div className="whitespace-normal font-sans text-warn">SL quá xa so với vốn: lot nhỏ nhất vẫn mất hơn {risk.riskPct}%. Cân nhắc bỏ qua lệnh này.</div>}
       <div className="mt-0.5 flex justify-between text-muted"><span>Volume {t.volRatio.toFixed(1)}× · ATR {fmt(t.atr, digits)}</span><span>RSI {t.r1.toFixed(0)}→{t.r2.toFixed(0)}</span></div>
       {!live && <div className="text-muted">{SCALP_STATUS[t.status]}</div>}
-      <div className="mt-1 border-t border-border pt-1"><ScalpReasons t={t} digits={digits} /></div>
-      <div className="whitespace-normal font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
+      </div>
+      <div className="grid content-start gap-1 border-t border-border pt-1 @2xl:border-l @2xl:border-t-0 @2xl:pl-4 @2xl:pt-0">
+        <ScalpReasons t={t} digits={digits} />
+        <div className="whitespace-normal font-sans text-[10px] text-muted">Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
+      </div>
     </div>
   );
 }
@@ -300,7 +305,7 @@ function ScalpPanel({ trades, digits, floating, symbol, trend, right }: {
   const t = trades[trades.length - 1];
   const TABS: [ScalpTab, string][] = [["signal", "Tín hiệu"], ["history", "Lịch sử"], ["board", "Đa khung"], ["risk", sizingOn(risk) ? `Vốn $${risk.balance.toLocaleString("en-US")} · ${risk.riskPct}%` : "⚙ Nhập vốn"]];
   return (
-    <div className={`${PANEL_BOX} ${floating ? "absolute left-2 top-[46%] z-10 w-96" : "w-full"}`}>
+    <div className={`${PANEL_BOX} @container ${floating ? "absolute left-2 top-[46%] z-10 w-96" : "w-full"}`}>
       <div className="flex items-center gap-1 px-2 py-1">
         <button onClick={() => setOpen((o) => !o)} className="font-medium">Scalp phân kỳ ẩn {open ? "▾" : "▸"}</button>
         <div className="ml-auto flex flex-wrap justify-end gap-0.5">
@@ -357,22 +362,21 @@ function DockRow({ items, split, onSplit, onReset }: { items: React.ReactElement
   const cols = (pct: number) => `minmax(0,${pct}fr) minmax(0,${100 - pct}fr)`;
   const pct = (px: number) => { const w = (grid.current?.clientWidth ?? 0) - 8; return w > 0 ? (px / w) * 100 : split; };
   const lo = SIZE_LIMITS.split[0], hi = SIZE_LIMITS.split[1];
-  // two columns: the first panel on the left, the others stacked on the right (under each other)
+  // one panel takes the whole row, edge to edge with the RSI box and the chart above it; with more, two columns:
+  // the first panel on the left, the others stacked on the right (under each other)
   const right = rest.slice(1);
-  const row = rest.length ? (
+  const row = !rest.length ? null : !right.length ? <div key="row" className="min-w-0">{rest[0]}</div> : (
     <div key="row" ref={grid} style={{ "--dock-cols": cols(split) } as React.CSSProperties} className="grid items-start gap-2 sm:[grid-template-columns:var(--dock-cols)]">
-      {right.length ? (
-        <div key={rest[0].key} ref={first} className="relative min-w-0">
-          {rest[0]}
-          <DragHandle axis="x" edge="end" className="hidden sm:block" min={0} max={100000}
-            measure={() => first.current?.getBoundingClientRect().width ?? 0}
-            apply={(px) => grid.current?.style.setProperty("--dock-cols", cols(Math.min(hi, Math.max(lo, pct(px)))))}
-            commit={(px) => onSplit(pct(px))} reset={onReset} />
-        </div>
-      ) : <div key={rest[0].key} className="min-w-0">{rest[0]}</div>}
-      {right.length > 0 && <div key="right" className="grid min-w-0 gap-2">{right}</div>}
+      <div key={rest[0].key} ref={first} className="relative min-w-0">
+        {rest[0]}
+        <DragHandle axis="x" edge="end" className="hidden sm:block" min={0} max={100000}
+          measure={() => first.current?.getBoundingClientRect().width ?? 0}
+          apply={(px) => grid.current?.style.setProperty("--dock-cols", cols(Math.min(hi, Math.max(lo, pct(px)))))}
+          commit={(px) => onSplit(pct(px))} reset={onReset} />
+      </div>
+      <div key="right" className="grid min-w-0 gap-2">{right}</div>
     </div>
-  ) : null;
+  );
   // the RSI chart keeps its place in the panel order: before the others or after them
   const rsiFirst = items[0]?.key === "rsi";
   return <div className="grid gap-2 border-t border-border p-2">{rsiFirst ? [...wide, row] : [row, ...wide]}</div>;
@@ -1253,6 +1257,9 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
 
   // structure and phase on every timeframe: shown by the board over the chart, judged by the brief
   const boardRead = useStructureRead(symbol, tf, bars, auto.depth);
+  // the daily trend of every market in the watchlist (a tag on its row) and of the main markets (the brief)
+  const trendMarkets = useMemo(() => [...new Set([...watchlist, ...TREND_MARKETS, symbol])], [watchlist, symbol]);
+  const trendRows = useTrendBoard(trendMarkets);
 
   // ---------- automatic chart reading (all in the browser, on the loaded bars) ----------
   // re-read at most every 5 s while the forming candle streams; at once on a new candle, symbol or timeframe
@@ -1519,7 +1526,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                 <button onClick={() => { setSymbol(s); setTool(null); setSelected(null); }}
                   className={`flex w-44 items-center justify-between gap-2 px-3 py-2 text-left text-sm lg:w-full ${active ? "bg-accent/15" : "hover:bg-panel-2"}`}>
                   <span>
-                    <span className="block font-medium">{s}</span>
+                    <span className="block font-medium">{s}<TrendChip row={trendRows[s]} digits={SYMBOLS[s].digits} /></span>
                     <span className="block text-xs text-muted">{SYMBOLS[s]?.name}</span>
                   </span>
                   <span className="text-right font-mono text-xs">
@@ -1538,6 +1545,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
           })}
         </ul>
         <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tf={tf} tfLabel={tfInfo.label} measured={measured} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
+          read={boardRead} trend={trendRows} watchlist={watchlist} onTf={setTf}
           onPick={(m) => { setSymbol(m); setTool(null); setSelected(null); }} />
         </div>
       </aside>
