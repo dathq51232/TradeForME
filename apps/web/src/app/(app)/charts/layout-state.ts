@@ -12,7 +12,7 @@ export const DEFAULT_LAYOUT: LayoutState = {
   indicators: [{ uid: "ema20", id: "ema", params: { length: 20, source: "close" } }, { uid: "rsi", id: "rsi", params: {} }],
   overlays: { trades: true, events: true },
   view: { type: "candles", scale: "normal", magnet: false, style: DEFAULT_STYLE, htf: null, htfOpacity: 1 },
-  auto: { chart: true, wedges: true, rejects: true, rejectMa: 200, rejectTrend: true, scalp: true, scalpTrend: "ema", scalpRight: 3, scalpPanels: true, candles: true, levels: true, periods: false, sessions: true, elliott: true, waveUpOnly: false, waveColor: "#e879f9", depth: 5, styles: {} },
+  auto: { chart: true, wedges: true, rejects: true, rejectMa: 200, rejectTrend: true, scalp: true, scalpTrend: "ema", scalpRight: 3, scalpPanels: true, candles: true, levels: true, periods: false, sessions: true, elliott: true, structure: true, waveUpOnly: false, waveColor: "#e879f9", depth: 5, styles: {} },
   split: null,
 };
 const CHART_TYPES = new Set(["candles", "hollow", "heikin", "bars", "line", "area"]);
@@ -69,6 +69,7 @@ export function cleanLayout(raw: unknown): LayoutState {
       periods: typeof s.auto?.periods === "boolean" ? s.auto.periods : DEFAULT_LAYOUT.auto.periods,
       sessions: typeof s.auto?.sessions === "boolean" ? s.auto.sessions : DEFAULT_LAYOUT.auto.sessions,
       elliott: typeof s.auto?.elliott === "boolean" ? s.auto.elliott : DEFAULT_LAYOUT.auto.elliott,
+      structure: s.auto?.structure !== false,
       waveUpOnly: s.auto?.waveUpOnly === true,
       waveColor: WAVE_COLORS.some((c) => c.v === s.auto?.waveColor) ? s.auto!.waveColor : DEFAULT_LAYOUT.auto.waveColor,
       depth: [3, 5, 8].includes(Number(s.auto?.depth)) ? Number(s.auto?.depth) : DEFAULT_LAYOUT.auto.depth,

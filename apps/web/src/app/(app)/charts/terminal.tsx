@@ -14,7 +14,8 @@ import { PatternAlertsButton } from "./pattern-alerts";
 import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
-import { PhaseBoard } from "./phase-board";
+import { StructureBoard } from "./structure-board";
+import { structureRead } from "@qt/core/structure";
 import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
 import { PriceChart, crossStore, rangeStore, type ActiveIndicator, type CrossStore, type HoverLine, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
@@ -33,7 +34,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -91,6 +92,7 @@ const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "re
   { key: "levels", label: "Key level theo giá đóng cửa", hint: "Vùng giá nến hay đóng cửa và đảo chiều; nét đậm hơn = mạnh hơn" },
   { key: "periods", label: "Giá đóng cửa ngày/tuần/tháng trước", hint: "Theo lịch UTC" },
   { key: "sessions", label: "Phiên Sydney/Tokyo/London/New York", hint: "Khung cao-thấp của từng phiên (khung ≤ 1H) và giờ mở/đóng phiên" },
+  { key: "structure", label: "Cấu trúc đa khung: gãy đáy / phá đỉnh + giai đoạn", hint: "Bảng nổi trên biểu đồ (tự dời sang chỗ trống, không che nến): cấu trúc của nến, cấu trúc của RSI và giai đoạn của mã trên mọi khung. Khi giá xuống dưới đáy gần nhất (đáy sau thấp hơn đáy trước) thì báo gãy cấu trúc ngay theo giá đang chạy; trên biểu đồ kẻ mức bị gãy từ đáy cũ tới nến phá, kèm RSI lúc đó. Độ tin cậy ghi trong bảng là số đo trên gần 1 triệu nến thật. Độ nhạy theo mục Đỉnh/đáy" },
   { key: "elliott", label: "Đếm sóng Elliott", hint: "Sóng đẩy (1)–(5) và điều chỉnh A-B-C gần nhất, theo 3 quy tắc cứng: sóng 2 không thủng đầu sóng 1, sóng 3 không ngắn nhất, sóng 4 không chồng vùng sóng 1. Độ nhạy theo mục Đỉnh/đáy" },
 ];
 /** Display settings for one detection layer: strength, line width, and for pattern lines their length. */
@@ -1265,16 +1267,25 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
       periods: auto.periods && bs.length ? periodCloses(bs).filter((p) => step < periodLen[p.period]) : [],
       sessions: auto.sessions && step <= 3600 ? sessionBoxes(bs, step) : [],
       elliott: auto.elliott && bs.length ? elliottWaves(bs, { depth: auto.depth, upOnly: auto.waveUpOnly }) : null,
+      // the three newest structure breaks: the broken swing's level, from that swing to the bar that closed through it
+      breaks: auto.structure && bs.length ? structureRead(bs, { depth: auto.depth }).events.slice(-3) : [],
     };
   }, [rawBars, auto, step, trendBars, sized]);
   const autoDraw = useMemo<AutoDraw>(() => {
-    if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott) return NO_AUTO;
+    if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott && !found.breaks.length) return NO_AUTO;
     return {
       styles: auto.styles,
       // the three newest patterns that still matter; older ones stay listed only while they are recent
       patterns: [
         ...found.wedges.filter((w) => w.stage !== "expired").slice(0, 3).map((w) => ({ ...w, layer: "wedges" as const, name: `${w.name} ${w.score}đ` })),
         ...found.patterns.filter((p) => p.status !== "expired").slice(0, 3).map((p) => ({ ...p, layer: "chart" as const })),
+        ...found.breaks.map((e) => ({
+          layer: "structure" as const, name: `${e.dir < 0 ? "Gãy đáy" : "Phá đỉnh"}${e.kind === "choch" ? " (đổi chiều)" : ""}`,
+          // with the RSI on the break's bar: past 70 / 30 in its direction is a break with momentum
+          status: `${fmt(e.level, info.digits)}${Number.isFinite(e.rsi.value) ? ` · RSI ${e.rsi.value.toFixed(0)}${e.rsi.strong ? " mạnh" : ""}` : ""}`,
+          bias: e.dir, target: null, end: e.time, label: { t: e.time, p: e.level },
+          lines: [{ role: "neck", a: { t: e.pivot.time, p: e.level }, b: { t: e.time, p: e.level } }],
+        })),
       ],
       levels: [
         ...found.levels.map((l) => ({
@@ -1426,7 +1437,6 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
   const scalpOn = auto.scalp && auto.scalpPanels && !indHidden;
   const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
     if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, "", dockMode === "side" ? null : 240)] : [];
-    if (p.id === "phase") return [<PhaseBoard key={p.id} symbol={symbol} tf={tf} bars={bars} digits={info.digits} floating={dockMode === "float"} onPick={setTf} />];
     if (!scalpOn) return [];
     return [<ScalpPanel key={p.id} trades={found.scalp} digits={info.digits} floating={dockMode === "float"} symbol={symbol} trend={auto.scalpTrend} right={auto.scalpRight} />];
   });
@@ -2001,6 +2011,9 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             tool={tool} onAddLine={addLine} onAddShape={addShape} onSelect={setSelected} onChangeShape={changeShape} viewKey={key}
             live={live} liveKey={streamKey} htf={htf} />
           {dockMode === "float" && dockPanels}
+          {auto.structure && !indHidden && !loading && bars.length > 0 && (
+            <StructureBoard symbol={symbol} tf={tf} bars={bars} live={live} liveKey={streamKey} digits={info.digits} depth={auto.depth} chart={chartApi} onPick={setTf} />
+          )}
           {auto.scalp && !indHidden && <ScalpHoverCard cross={cross} trades={scalpTrades} step={scalpStep} digits={info.digits} />}
           {loading && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm text-muted">Đang tải {symbol}…</div>}
           {!loading && data?.error && (

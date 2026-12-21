@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import { SCREEN_KEY } from "./panels";
 
-export type DockPanel = "rsi" | "scalp" | "phase";
+export type DockPanel = "rsi" | "scalp";
 export type ScreenLayout = {
   /** the app menu: a column on the left or right, or a bar across the top */ menu: "left" | "right" | "top";
   /** watchlist + reading column */ watch: "right" | "left" | "bottom";
@@ -34,10 +34,10 @@ export const SIZE_DEFAULT = { dock: 320, rsiCol: 420, rsiH: 0, wl: 256, chartH: 
 /** sizes that are 0 until dragged (0: the layout decides) */
 const AUTO_SIZES = new Set<string>(["rsiH", "chartH", "wlH"]);
 
-export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (khi đặt trong cột panel)", scalp: "Scalp: tín hiệu, lịch sử, đa khung, vốn", phase: "Giai đoạn đa khung" };
+export const DOCK_LABELS: Record<DockPanel, string> = { rsi: "RSI / chỉ báo riêng (khi đặt trong cột panel)", scalp: "Scalp: tín hiệu, lịch sử, đa khung, vốn" };
 export const SCREEN_DEFAULT: ScreenLayout = {
   menu: "left", watch: "right", dock: "auto", dockSide: "right",
-  panels: [{ id: "rsi", show: true }, { id: "scalp", show: true }, { id: "phase", show: true }], panePct: 25,
+  panels: [{ id: "rsi", show: true }, { id: "scalp", show: true }], panePct: 25,
   rsiPlace: "dock", rsiSync: true, sizes: SIZE_DEFAULT,
 };
 /** A dragged size kept within its limits (0 stays 0: automatic). */
@@ -52,7 +52,8 @@ const PANE_PCTS = [0, 15, 20, 25, 30, 35, 40, 50];
 export function cleanScreen(raw: unknown): ScreenLayout {
   const s = (raw && typeof raw === "object" ? raw : {}) as Partial<ScreenLayout>;
   const d = SCREEN_DEFAULT;
-  const ids = new Set<DockPanel>(["rsi", "scalp", "phase"]);
+  // "phase" (the multi-timeframe phase panel) is part of the structure board over the chart now: dropped from saved entries
+  const ids = new Set<DockPanel>(["rsi", "scalp"]);
   // the scalp's two old panels (signal card, today's trades) are one panel now: it keeps the first one's place
   const renamed = Array.isArray(s.panels)
     ? (s.panels as { id: string; show?: boolean }[]).map((p) => (p && (p.id === "scalpCard" || p.id === "scalpDay") ? { ...p, id: "scalp" } : p))

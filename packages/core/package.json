@@ -18,7 +18,8 @@
     "./elliott": "./src/elliott.js",
     "./signal-test": "./src/signal-test.js",
     "./scalp": "./src/scalp.js",
-    "./phase": "./src/phase.js"
+    "./phase": "./src/phase.js",
+    "./structure": "./src/structure.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\""

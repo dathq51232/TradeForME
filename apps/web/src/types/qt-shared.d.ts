@@ -80,6 +80,49 @@ declare module "@qt/core/phase" {
   export function eventText(e: PhaseEvent): string;
 }
 
+declare module "@qt/core/structure" {
+  export type StructureLevel = { i: number; time: number; price: number };
+  /** The RSI on the bar of a price break: its value, its own structure then, `strong` past 70 / 30 in the break's
+   * direction, `diverge` it did not pass its value at the broken swing. */
+  export type BreakRsi = { value: number; trend: 1 | -1 | 0; strong: boolean; diverge: boolean };
+  /** bos: a break with the running structure; choch: against it (the first sign of a reversal) */
+  export type StructureBreak = { dir: 1 | -1; kind: "bos" | "choch"; i: number; time: number; level: number; pivot: StructureLevel };
+  export type SeriesStructure = {
+    trend: (1 | -1 | 0)[]; high: { i: number; price: number } | null; low: { i: number; price: number } | null;
+    events: { dir: 1 | -1; kind: "bos" | "choch"; i: number; level: number; pivot: { i: number; price: number } }[];
+  };
+  export type StructureSummary = {
+    trend: 1 | -1 | 0; label: string; high: StructureLevel | null; low: StructureLevel | null; close: number;
+    /** ago: bars since the break (0: on the forming candle) */
+    last: (StructureBreak & { rsi: BreakRsi; ago: number }) | null; breaks: number;
+    /** the RSI's own structure; agree: it points the same way as the candles (null while either is unknown) */
+    rsi: {
+      value: number; trend: 1 | -1 | 0; label: string; high: number | null; low: number | null;
+      last: { dir: 1 | -1; kind: "bos" | "choch"; level: number; time: number; ago: number } | null; agree: boolean | null;
+    };
+  };
+  export const STRUCTURE_LABEL: Record<string, string>;
+  export const RSI_STRONG: { up: number; down: number };
+  /** Measured on real candles by scripts/structure-study.mjs: see the source for what each number is. */
+  export const STRUCTURE_STATS: {
+    measured: string; candles: number; breaks: number; coin: number;
+    byTf: Record<string, { follow: number; n: number; few?: boolean }>;
+    strong: { follow: number; next: number; n: number }; plain: { follow: number; next: number; n: number };
+  };
+  export function structureReliable(tf: string): boolean;
+  export function seriesStructure(high: number[], low: number[], close: number[], depth?: number): SeriesStructure;
+  export function structureBreaks(bars: Bar[], opts?: { depth?: number }): { trend: 1 | -1 | 0; high: StructureLevel | null; low: StructureLevel | null; events: StructureBreak[] };
+  export function structureRead(bars: Bar[], opts?: { depth?: number; rsiLength?: number }): {
+    price: SeriesStructure; rsi: SeriesStructure; values: number[]; events: (StructureBreak & { rsi: BreakRsi })[];
+  };
+  export function structureSummary(bars: Bar[], opts?: { depth?: number; rsiLength?: number }): StructureSummary | null;
+  export function structureLive(summary: StructureSummary | null, price: number): { dir: 1 | -1; kind: "bos" | "choch"; level: number; pivot: StructureLevel; strong: boolean } | null;
+  export function breakOutcomes(bars: Bar[], opts?: { depth?: number; rsiLength?: number; k?: number; horizon?: number; warmup?: number }): {
+    rows: { i: number; time: number; dir: 1 | -1; kind: "bos" | "choch"; follow: 0 | 1 | null; next: 0 | 1 | null; rsi: BreakRsi }[];
+    base: { up: number | null; down: number | null };
+  };
+}
+
 declare module "@qt/core/elliott" {
   export type WavePoint = { i: number; time: number; price: number; label: string; provisional: boolean };
   export type ElliottCount = {

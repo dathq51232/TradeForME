@@ -173,7 +173,7 @@ function span(seconds: number): string {
 }
 
 /** Display settings of one automatic-reading layer (saved in the layout). */
-export type LayerKey = "chart" | "wedges" | "rejects" | "scalp" | "levels" | "periods" | "sessions" | "elliott";
+export type LayerKey = "chart" | "wedges" | "rejects" | "scalp" | "levels" | "periods" | "sessions" | "elliott" | "structure";
 export type LayerStyle = {
   /** 0.1-1, multiplies the layer's own transparency */ opacity: number;
   /** 0.5-3, multiplies its line widths */ width: number;
@@ -208,7 +208,7 @@ export const LAYER_DEFAULTS: Partial<Record<LayerKey, Partial<LayerStyle>>> = { 
 /** A layer's style: its defaults, then what the user set. */
 export const layerStyleOf = (k: LayerKey, styles?: Partial<Record<LayerKey, LayerStyle>>): LayerStyle =>
   ({ ...LAYER_STYLE_DEFAULT, ...LAYER_DEFAULTS[k], ...styles?.[k] });
-const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott"];
+const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott", "structure"];
 const LINE_DASHES = new Set<string>(["solid", "dashed", "dotted"]);
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const isHex = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
@@ -546,6 +546,8 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     if (!this.auto.patterns.length) return;
     ctx.save();
     ctx.font = "11px system-ui, sans-serif";
+    // labels of structure breaks, drawn after the lines, the newest first: an older one that would sit on a newer one is left out
+    const breaks: { text: string; x: number; y: number; w: number; color: string }[] = [];
     for (const pat of this.auto.patterns) {
       const faded = pat.status === "expired" || pat.status === "failed";
       const st = this.style(pat.layer ?? "chart");
@@ -564,7 +566,14 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       }
       const at = this.xy(pat.label);
-      if (at && this.patternText) this.label(ctx, `${pat.name} · ${STATUS_TEXT[pat.status] ?? pat.status}`, at.x, at.y - 8, faded ? COLOR.low : color);
+      // a structure break is a signal, not a drawing: its label shows even with pattern labels switched off
+      // (it ends at the break bar, on the side of the level the candles before the break were not: under a broken low,
+      // over a broken high; the bars from the break on are on the other side of the bar, so it covers none of them)
+      if (at && pat.layer === "structure") {
+        const text = `${pat.name} · ${pat.status}`, w = ctx.measureText(text).width + 8;
+        breaks.push({ text, x: Math.max(2, at.x - w - 6), y: pat.bias < 0 ? at.y + 14 : at.y - 6, w, color });
+      }
+      else if (at && this.patternText) this.label(ctx, `${pat.name} · ${STATUS_TEXT[pat.status] ?? pat.status}`, at.x, at.y - 8, faded ? COLOR.low : color);
       if (pat.target != null && !faded) {
         const xe = this.x(pat.end), yt = this.y(pat.target);
         if (xe != null && yt != null) {
@@ -580,6 +589,12 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
           }
         }
       }
+    }
+    const drawn: typeof breaks = [];
+    for (const b of breaks.reverse()) {
+      if (drawn.some((d) => b.x < d.x + d.w && d.x < b.x + b.w && Math.abs(b.y - d.y) < 16)) continue;
+      this.label(ctx, b.text, b.x, b.y, b.color);
+      drawn.push(b);
     }
     ctx.restore();
   }
