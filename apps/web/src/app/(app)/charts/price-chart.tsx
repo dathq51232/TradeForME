@@ -617,6 +617,10 @@ function PriceChartView(props: Props) {
       return;
     }
 
+    // The markers on the price series belong to the bars it had. The library places them again, against whatever
+    // data it holds, each time a series is removed below; with another timeframe's bars in place that lookup finds
+    // nothing and throws ("Value is null"). They come off first and the new set goes on at the end of the rebuild.
+    markers.current?.setMarkers([]);
     s.setData(display.map(point));
     overlay.current.update({ index });
     const feeds: Feed[] = [];
