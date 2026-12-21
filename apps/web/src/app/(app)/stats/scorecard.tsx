@@ -1,9 +1,9 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { SYMBOLS, TIMEFRAMES } from "@qt/shared/market";
 import {
-  MIN_SAMPLE, SIGNAL_IDS, SIGNAL_INFO, SIGNAL_STATS, STAT_TFS, STRUCTURE_LATE_BARS, VERDICT_LABEL, scoreRows, signalStat, statText, verdictOf,
-  type SignalId, type StatCell, type Verdict,
+  ALONE_NOTE, MIN_SAMPLE, SIGNAL_IDS, SIGNAL_INFO, SIGNAL_STATS, STAT_TFS, STRUCTURE_LATE_BARS, VERDICT_LABEL, scoreRows, signalStat, statText, tfSpan, verdictOf,
+  type SignalId, type StatCell, type TfSpan, type Verdict,
 } from "@qt/core/signal-stats";
 import { Empty, Panel } from "@/components/ui";
 import { createClient } from "@/lib/supabase/client";
@@ -14,17 +14,52 @@ import { createClient } from "@/lib/supabase/client";
 
 const MARK: Record<Verdict, { icon: string; tone: string; cell: string }> = {
   edge: { icon: "●", tone: "text-up", cell: "bg-up/10" },
+  // an edge with none on either neighbouring timeframe: drawn weaker, because luck seldom lines up across neighbours
+  alone: { icon: "◐", tone: "text-up/80", cell: "bg-up/5" },
   coin: { icon: "○", tone: "text-muted", cell: "" },
   worse: { icon: "■", tone: "text-down", cell: "bg-down/10" },
   few: { icon: "·", tone: "text-muted", cell: "" },
 };
-const VERDICTS: Verdict[] = ["edge", "coin", "worse", "few"];
+const VERDICTS: Verdict[] = ["edge", "alone", "coin", "worse", "few"];
+/** The signal's name stays in view while the timeframes scroll sideways under it. */
+const STICKY = "sticky left-0 z-10 bg-panel shadow-[inset_-1px_0_0_var(--border)]";
+/** Under this many days a timeframe was measured on one stretch of market only: its header says so in the warn tone. */
+const SHORT_DAYS = 90;
+const MARKET_NAME: Record<string, string> = { XAU: "vàng", XAG: "bạc", CL: "dầu WTI", BZ: "dầu Brent", BTC: "BTC", ETH: "ETH" };
 const tfLabel = (tf: string) => TIMEFRAMES.find((t) => t.tf === tf)?.label ?? tf;
 const pct = (v: number) => `${(v * 100).toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
 const points = (v: number | null) => (v == null ? "—" : `${v >= 0 ? "+" : "−"}${Math.abs(v * 100).toLocaleString("vi-VN", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`);
 const num = (n: number) => n.toLocaleString("vi-VN");
 const rOf = (v: number) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toLocaleString("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}R`;
 const day = (iso: string) => iso.split("-").reverse().join("/");
+/** A stretch of days in the unit that reads best: "14 ngày", "9–14 tháng", "0,7–2,3 năm". */
+function spanText([a, b]: [number, number]) {
+  const u = b < SHORT_DAYS ? { d: 1, name: "ngày", digits: 0 } : b < 730 ? { d: 30.44, name: "tháng", digits: 0 } : { d: 365.25, name: "năm", digits: 1 };
+  const f = (v: number) => (v / u.d).toLocaleString("vi-VN", { maximumFractionDigits: u.digits });
+  return f(a) === f(b) ? `${f(a)} ${u.name}` : `${f(a)}–${f(b)} ${u.name}`;
+}
+const spanTitle = (tf: string, x: TfSpan) => [
+  `${tfLabel(tf)}: mỗi mã được đo trên tối đa ${num(SIGNAL_STATS.bars)} nến gần nhất, tức ${spanText(x.days)}${x.days[0] === x.days[1] ? "" : " tùy mã"}.`,
+  `Riêng gãy cấu trúc đọc trên cả lịch sử đã tải: ${spanText(x.structure)}.`,
+  `Mã đã đo: ${x.symbols.map((m) => MARKET_NAME[m] ?? m).join(", ")}.`,
+  x.days[1] < SHORT_DAYS ? "Khoảng đo ngắn, chỉ là một giai đoạn thị trường: kết quả ở khung này dễ đổi." : "",
+].filter(Boolean).join("\n");
+
+/** Whether a sideways-scrolling box still has columns past its right edge. */
+function useMoreRight() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const read = () => setMore(el.scrollWidth - el.clientWidth - el.scrollLeft > 4);
+    const ro = new ResizeObserver(read); // also reports once when it starts observing
+    ro.observe(el);
+    el.addEventListener("scroll", read, { passive: true });
+    return () => { ro.disconnect(); el.removeEventListener("scroll", read); };
+  }, []);
+  return [ref, more] as const;
+}
 
 /** Everything behind a cell, for its tooltip. */
 function cellTitle(cell: StatCell | null, v: Verdict, what: string) {
@@ -38,6 +73,7 @@ function cellTitle(cell: StatCell | null, v: Verdict, what: string) {
     `Chênh so với đồng xu (${unit}): 60% đầu lịch sử ${half(cell.h[0])} · 40% cuối ${half(cell.h[1])} (cần cùng dấu)`,
     `Thị trường có chênh dương: ${cell.m[0]}/${cell.m[1]}`,
     cell.coin == null ? "" : `R trung bình mỗi lần: ${rOf(cell.r)} (chưa tính phí)`,
+    v === "alone" ? ALONE_NOTE : "",
   ].filter(Boolean).join("\n");
 }
 
@@ -52,9 +88,23 @@ function Cell({ cell, v, what, className = "" }: { cell: StatCell | null; v: Ver
           ? <span className={v === "edge" ? "text-foreground" : ""}>{rOf(cell.r)}</span>
           : <><span className={v === "edge" ? "text-foreground" : ""}>{pct(cell.rate)}</span><span className="text-muted/70"> / {pct(cell.coin)}</span></>}
       </div>
+      {/* the one figure that compares across rows: a rate means little without how near its target is */}
+      <div className="whitespace-nowrap text-[11px] text-muted/80">{cell.coin == null ? `${pct(cell.rate)} lệnh có lãi` : `${rOf(cell.r)} mỗi lần`}</div>
       <div className="whitespace-nowrap text-[11px] text-muted/80">{num(cell.n)} mẫu{cell.n < MIN_SAMPLE ? " (ít)" : ""}</div>
       <span className="sr-only">{VERDICT_LABEL[v]}</span>
     </td>
+  );
+}
+
+/** A timeframe's column head: its name and the calendar time its cells stand on. */
+function TfHead({ tf }: { tf: string }) {
+  const x = tfSpan(tf);
+  return (
+    <th className="px-2 py-1.5 text-right align-bottom font-normal" title={x ? spanTitle(tf, x) : undefined}>
+      <div className="text-foreground/90">{tfLabel(tf)}</div>
+      {x && <div className={`whitespace-nowrap text-[11px] ${x.days[1] < SHORT_DAYS ? "text-warn" : "text-muted/80"}`}>{spanText(x.days)}</div>}
+      {x && x.markets < 6 && <div className="whitespace-nowrap text-[11px] text-muted/80">chỉ {x.symbols.join(", ")}</div>}
+    </th>
   );
 }
 
@@ -72,39 +122,54 @@ function Fact({ label, cell }: { label: string; cell: StatCell | null | undefine
 export function Scorecard({ signedIn }: { signedIn: boolean }) {
   const rows = useMemo(() => scoreRows(), []);
   const tally = useMemo(() => {
-    const t: Record<Verdict, number> = { edge: 0, coin: 0, worse: 0, few: 0 };
+    const t: Record<Verdict, number> = { edge: 0, alone: 0, coin: 0, worse: 0, few: 0 };
     for (const r of rows) for (const c of r.cells) if (c.cell) t[c.verdict]++;
     return t;
   }, [rows]);
-  const cells = tally.edge + tally.coin + tally.worse + tally.few;
+  const short = STAT_TFS.flatMap((tf) => { const x = tfSpan(tf); return x && x.days[1] < SHORT_DAYS ? [`${tfLabel(tf)} chỉ đo trên ${spanText(x.days)}`] : []; });
+  const [scroller, moreRight] = useMoreRight();
+  // The page streams in after the browser has looked for the #thanh-tich anchor, so a link straight to the table
+  // opened at the top of the page. Go there once the table is on the page.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (window.location.hash === "#thanh-tich") root.current?.scrollIntoView({ block: "start" });
+  }, []);
+  const cells = VERDICTS.reduce((a, v) => a + tally[v], 0);
   const S = SIGNAL_STATS;
   const conf = (side: "upthrust" | "spring", n: number) => S.confluence[side][String(n)];
   return (
-    <div id="thanh-tich" className="scroll-mt-4 space-y-4">
+    <div id="thanh-tich" ref={root} className="scroll-mt-4 space-y-4">
       <Panel title="Bảng thành tích đo thật của từng tín hiệu"
         action={<span className="text-xs text-muted">Đo ngày {day(S.measured)} · {num(S.candles)} nến · {num(S.signals)} tín hiệu</span>}>
         <p className="max-w-4xl text-sm leading-relaxed text-muted">
           Mỗi tín hiệu được đọc lại trên nến thật của vàng, bạc, dầu WTI, dầu Brent, BTC và ETH, tại từng thời điểm chỉ với các nến đã có lúc đó, rồi so với một lần vào ngẫu nhiên có cùng mục tiêu và điểm dừng trên cùng dữ liệu (cột “đồng xu”).
-          Mỗi ô ghi <span className="text-foreground">tỉ lệ đúng / tỉ lệ của đồng xu</span> và số mẫu. Riêng lệnh scalp ghi R trung bình mỗi lệnh. Tất cả đều chưa tính phí và spread.
+          Mỗi ô ghi <span className="text-foreground">tỉ lệ đúng / tỉ lệ của đồng xu</span>, rồi <span className="text-foreground">R trung bình mỗi lần</span> (lời lỗ tính theo số lần mức rủi ro) và số mẫu.
+          Tỉ lệ đúng chỉ so được với đồng xu của chính hàng đó, vì mục tiêu càng gần thì đồng xu cũng đúng càng nhiều; muốn so hàng này với hàng khác hãy nhìn R. Riêng lệnh scalp ghi R trung bình mỗi lệnh rồi tỉ lệ lệnh có lãi.
+          Dưới tên mỗi khung là khoảng thời gian đã đo. Tất cả đều chưa tính phí và spread.
         </p>
-        <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-          {VERDICTS.map((v) => (
-            <li key={v}><span aria-hidden className={`mr-1 text-[0.6rem] ${MARK[v].tone}`}>{MARK[v].icon}</span>{VERDICT_LABEL[v]}: {tally[v]} ô</li>
-          ))}
-        </ul>
-        <div className="mt-3 overflow-x-auto">
+        <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs text-muted">
+          <ul className="flex flex-wrap gap-x-4 gap-y-1">
+            {VERDICTS.map((v) => (
+              <li key={v} title={v === "alone" ? ALONE_NOTE : undefined}>
+                <span aria-hidden className={`mr-1 text-[0.6rem] ${MARK[v].tone}`}>{MARK[v].icon}</span>{VERDICT_LABEL[v]}{v === "edge" ? ", khung bên cạnh cũng có" : ""}: {tally[v]} ô
+              </li>
+            ))}
+          </ul>
+          {moreRight && <span className="text-[11px] text-accent">Còn cột bên phải: kéo thanh cuộn ngang, hoặc giữ Shift và lăn chuột →</span>}
+        </div>
+        <div ref={scroller} className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[66rem] border-collapse text-xs">
             <thead>
               <tr className="border-b border-border text-muted">
-                <th className="min-w-[15rem] px-2 py-1.5 text-left font-normal">Tín hiệu</th>
-                {STAT_TFS.map((tf) => <th key={tf} className="px-2 py-1.5 text-right font-normal">{tfLabel(tf)}</th>)}
-                <th className="border-l border-border px-2 py-1.5 text-right font-normal" title="Gộp mọi khung. Một tín hiệu có thể ≈ đồng xu khi gộp mà vẫn có lợi thế ở vài khung, và ngược lại.">Mọi khung</th>
+                <th className={`${STICKY} min-w-[14rem] px-2 py-1.5 text-left align-bottom font-normal`}>Tín hiệu</th>
+                {STAT_TFS.map((tf) => <TfHead key={tf} tf={tf} />)}
+                <th className="border-l border-border px-2 py-1.5 text-right align-bottom font-normal" title="Gộp mọi khung. Một tín hiệu có thể ≈ đồng xu khi gộp mà vẫn có lợi thế ở vài khung, và ngược lại.">Mọi khung</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.id} className="border-b border-border/60">
-                  <th scope="row" className="px-2 py-1.5 text-left align-top font-normal">
+                  <th scope="row" className={`${STICKY} px-2 py-1.5 text-left align-top font-normal`}>
                     <div className="text-foreground">{r.label}</div>
                     <div className="text-[11px] text-muted/80">Đúng khi: {r.goal}</div>
                   </th>
@@ -116,9 +181,10 @@ export function Scorecard({ signedIn }: { signedIn: boolean }) {
           </table>
         </div>
         <div className="mt-3 grid max-w-4xl gap-1.5 text-xs leading-relaxed text-muted">
-          <p><span className="text-foreground">Cách kết luận.</span> “Có lợi thế nhỏ” khi có từ {MIN_SAMPLE} mẫu, cách xa đồng xu từ 2 lần sai số chuẩn, và chênh cùng dương ở cả 60% đầu lẫn 40% cuối lịch sử. “Kém đồng xu” là điều ngược lại. Còn lại là “≈ đồng xu”.</p>
-          <p><span className="text-foreground">Đọc thận trọng.</span> Bảng có {cells} ô. Chỉ riêng may rủi cũng cho khoảng 2 ô “có lợi thế” trong số đó, nên một ô lẻ không phải bằng chứng chắc. Lợi thế đo được chỉ vài điểm phần trăm và phí, spread có thể ăn hết. Phần nhật ký bên dưới là phép thử trên tín hiệu thật, ghi từ lúc phát ra.</p>
-          <p>Trên biểu đồ, tín hiệu nào không hơn đồng xu ở khung đang mở sẽ vẽ nhạt đi, và kết luận ở bảng nhận định chỉ tính những tín hiệu “có lợi thế nhỏ”.</p>
+          <p><span className="text-foreground">Cách kết luận.</span> “Có lợi thế nhỏ” khi có từ {MIN_SAMPLE} mẫu, cách xa đồng xu từ 2 lần sai số chuẩn, và chênh cùng dương ở cả 60% đầu lẫn 40% cuối lịch sử. “Kém đồng xu” là điều ngược lại. Còn lại là “≈ đồng xu”. Ô có lợi thế mà cả hai khung bên cạnh đều không có thì ghi là “đứng lẻ”.</p>
+          <p><span className="text-foreground">Đọc thận trọng.</span> Bảng có {cells} ô. Chỉ riêng may rủi cũng cho khoảng 2 ô “có lợi thế” trong số đó. May rủi hiếm khi rơi vào hai khung liền nhau, nên ô {MARK.alone.icon} (có lợi thế nhưng hai khung bên cạnh thì không) đáng ngờ hơn ô {MARK.edge.icon}.
+            {short.length > 0 && <> Khung {short.join(", ")} gần nhất: đó chỉ là một giai đoạn thị trường, kết quả dễ đổi.</>} Lợi thế đo được chỉ vài điểm phần trăm và phí, spread có thể ăn hết. Phần nhật ký bên dưới là phép thử trên tín hiệu thật, ghi từ lúc phát ra.</p>
+          <p>Trên biểu đồ, tín hiệu nào không hơn đồng xu ở khung đang mở, hoặc có lợi thế nhưng đứng lẻ, sẽ vẽ nhạt đi. Kết luận ở bảng nhận định chỉ tính những tín hiệu “có lợi thế nhỏ” mà khung bên cạnh cũng có.</p>
         </div>
       </Panel>
 

@@ -10,6 +10,16 @@ export const SIGNAL_DATA = {
   "signals": 199975,
   "barrierAtr": 1.5,
   "horizon": 100,
+  "bars": 20000,
+  "spans": {
+    "1m": {"markets":6,"days":[14,14],"structure":[28,28],"symbols":["XAU","XAG","CL","BZ","BTC","ETH"]},
+    "5m": {"markets":6,"days":[69,69],"structure":[141,141],"symbols":["XAU","XAG","CL","BZ","BTC","ETH"]},
+    "15m": {"markets":6,"days":[208,208],"structure":[264,422],"symbols":["XAU","XAG","CL","BZ","BTC","ETH"]},
+    "30m": {"markets":6,"days":[264,417],"structure":[264,844],"symbols":["XAU","XAG","CL","BZ","BTC","ETH"]},
+    "1h": {"markets":6,"days":[264,833],"structure":[264,1687],"symbols":["XAU","XAG","CL","BZ","BTC","ETH"]},
+    "4h": {"markets":6,"days":[264,2660],"structure":[264,2660],"symbols":["XAU","XAG","CL","BZ","BTC","ETH"]},
+    "1D": {"markets":2,"days":[2580,2660],"structure":[2580,2660],"symbols":["BTC","ETH"]}
+  },
   "cells": {
     "structure": {
       "1m": {"n":10957,"rate":0.486,"coin":0.498,"r":-0.027,"z":-2.5,"h":[-0.007,-0.019],"m":[1,6]},

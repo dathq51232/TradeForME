@@ -17,7 +17,7 @@ import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-
 import { StructureBoard, useStructureRead } from "./structure-board";
 import { structureRead } from "@qt/core/structure";
 import { elliottPredictions } from "@qt/core/signal-test";
-import { rejectStat, type Verdict } from "@qt/core/signal-stats";
+import { ALONE_NOTE, rejectStat, type Verdict } from "@qt/core/signal-stats";
 import { REPAINT_NOTE, VERDICT_SHORT, activeSignals, chipVerdict, dimLayers, layerTag, measuredLine } from "./measured";
 import { autoHtf, largerTimeframes, liveSocket, useBarsFeed, useHtfBars, useTrendBars } from "./feed";
 import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState } from "./layout-state";
@@ -1938,11 +1938,13 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
             {/* folded: one quiet line, how many point up and down, and the one that needs attention now */}
             {(() => {
               // a reading counts as pointing up or down only where its kind did better than a coin on this timeframe
+              // and that edge does not stand alone among the neighbouring timeframes
               const judged: { bias: number; v: Verdict }[] = [...wedgeChips.map((w) => ({ bias: w.bias, v: wedgeV.verdict })), ...rejectChips.map((r) => ({ bias: r.bias, v: rejectV(r).verdict })),
                 ...patternChips.map((p) => ({ bias: p.bias, v: patternV.verdict })), ...(liveCandle ? [{ bias: liveCandle.bias, v: candleV.verdict }] : [])];
               const edge = judged.filter((x) => x.v === "edge");
               const up = edge.filter((x) => x.bias > 0).length, down = edge.filter((x) => x.bias < 0).length;
-              const rest = judged.length - edge.length;
+              const lone = judged.filter((x) => x.v === "alone").length;
+              const rest = judged.length - edge.length - lone;
               const ready = wedgeV.verdict === "edge" ? wedgeChips.find((w) => w.stage === "ready") : undefined;
               return (
                 <span className="hidden items-center gap-2 text-muted pat-collapsed:inline-flex">
@@ -1950,6 +1952,7 @@ export function ChartTerminal({ initial, signedIn }: { initial: Initial; signedI
                   {down > 0 && <span className="text-down">▼ {down} giảm</span>}
                   {edge.length > 0 && <span title="Loại tín hiệu này từng hơn tung đồng xu khi đo trên nến thật: ở khung đang mở, hoặc với đúng phía và số điều kiện hợp lưu của nó">có lợi thế đo được</span>}
                   {rest > 0 && <span title="Loại tín hiệu này không hơn tung đồng xu ở khung đang mở khi đo trên nến thật, hoặc chưa đủ mẫu để nói">• {rest} không hơn đồng xu {here}</span>}
+                  {lone > 0 && <span title={ALONE_NOTE}>• {lone} lợi thế đứng lẻ</span>}
                   {ready && <span className={ready.bias > 0 ? "text-up" : "text-down"}>· {ready.name} sẵn sàng vào {fmt(ready.entry ?? 0, info.digits)}</span>}
                 </span>
               );

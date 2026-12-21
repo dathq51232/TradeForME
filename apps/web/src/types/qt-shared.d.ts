@@ -274,13 +274,19 @@ declare module "@qt/core/signal-test" {
 
 declare module "@qt/core/signal-stats" {
   export type SignalId = "structure" | "phase" | "upthrust" | "spring" | "scalp" | "div" | "hiddenDiv" | "candle" | "wedge" | "pattern" | "wave4" | "top" | "waveC" | "resume";
-  export type Verdict = "edge" | "coin" | "worse" | "few";
+  /** "alone": an edge on its timeframe with none on either neighbouring timeframe. Nothing acts on it. */
+  export type Verdict = "edge" | "alone" | "coin" | "worse" | "few";
   /** One measured cell: n readings, the rate that came true, the coin's rate with the same levels (null for the
    * scalp, counted in R), mean result in risk units, z standard errors from the coin, the edge in the first 60% and
    * the last 40% of each history, and [markets with a positive edge, markets]. */
   export type StatCell = { n: number; rate: number; coin: number | null; r: number; z: number; h: [number | null, number | null]; m: [number, number] };
+  /** Markets measured on a timeframe and the calendar days they cover, [shortest, longest] market: `days` for the
+   * signals read on the newest bars, `structure` for structure breaks (the whole history). */
+  export type TfSpan = { markets: number; days: [number, number]; structure: [number, number]; /** e.g. "XAU", "BTC" */ symbols: string[] };
   export type SignalStats = {
     measured: string; candles: number; signals: number; barrierAtr: number; horizon: number;
+    /** the newest bars of each market every signal but structure was read on */ bars: number;
+    spans: Partial<Record<string, TfSpan>>;
     cells: Record<SignalId, Partial<Record<string, StatCell>>>; all: Record<SignalId, StatCell | null>;
     strong: { strong: StatCell; plain: StatCell }; late: Record<string, StatCell>;
     confluence: Record<"upthrust" | "spring", Partial<Record<string, StatCell>>>;
@@ -291,13 +297,20 @@ declare module "@qt/core/signal-stats" {
   export const SIGNAL_IDS: SignalId[];
   export const STAT_TFS: string[];
   export const VERDICT_LABEL: Record<Verdict, string>;
+  /** Why a lone edge is set aside, in the words the interface shows. */
+  export const ALONE_NOTE: string;
   export const MIN_SAMPLE: number;
   export const LAYER_SIGNALS: Record<string, SignalId[]>;
   /** Bars after a structure break during which the measured edge is still there. */
   export const STRUCTURE_LATE_BARS: number;
   export function signalStat(id: SignalId, tf: string): StatCell | null;
-  export function verdictOf(cell: StatCell | null | undefined): Verdict;
+  /** A cell's verdict from its own figures (never "alone": that takes the neighbouring timeframes). */
+  export function verdictOf(cell: StatCell | null | undefined): Exclude<Verdict, "alone">;
+  /** The verdict the chart, the conclusion and the alerts act on: the cell's own, or "alone" for a lone edge. */
   export function signalVerdict(id: SignalId, tf: string): Verdict;
+  /** An edge on this timeframe with none on either neighbouring timeframe: more likely luck than a real effect. */
+  export function edgeAlone(id: SignalId, tf: string): boolean;
+  export function tfSpan(tf: string): TfSpan | null;
   export function statText(cell: StatCell | null | undefined): string;
   export function rejectStat(id: "upthrust" | "spring", tf: string, confluence?: number | null): { cell: StatCell | null; verdict: Verdict; by: "confluence" | "tf" };
   export function layerVerdict(layer: string, tf: string): Verdict | null;

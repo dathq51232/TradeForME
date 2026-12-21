@@ -4,36 +4,35 @@ import type { ElliottCount } from "@qt/core/elliott";
 import type { ScalpTrade } from "@qt/core/scalp";
 import { elliottPredictions } from "@qt/core/signal-test";
 import {
-  LAYER_SIGNALS, SIGNAL_INFO, SIGNAL_STATS, STRUCTURE_LATE_BARS, VERDICT_LABEL, layerVerdict, signalStat, statText, verdictOf,
+  ALONE_NOTE, LAYER_SIGNALS, SIGNAL_INFO, SIGNAL_STATS, STRUCTURE_LATE_BARS, VERDICT_LABEL, layerVerdict, signalStat, signalVerdict, statText, verdictOf,
   type ActiveSignal, type SignalId, type StatCell, type Verdict,
 } from "@qt/core/signal-stats";
 import { LAYER_KEYS, layerStyleOf, type LayerKey, type LayerStyle } from "./chart-overlay";
 import type { BoardRead } from "./structure-board";
 
 // What is live on the chart right now, in the shape the measured conclusion judges (@qt/core/signal-stats), and how
-// the measurement shows in the interface: a signal that did no better than a coin on the open timeframe is dimmed
-// and says so.
+// the measurement shows in the interface: a signal that did no better than a coin on the open timeframe, or whose
+// edge there stands alone among the neighbouring timeframes, is dimmed and says so.
 
 /** A reading whose last candle closed this many bars ago or less is still live (the study enters on that close). */
 export const LIVE_BARS = 2;
 /** How much of its strength a layer keeps on a timeframe where its signals did no better than a coin. */
 const DIM = 0.4;
 
-export const VERDICT_SHORT: Record<Verdict, string> = { edge: "lợi thế nhỏ", coin: "≈ đồng xu", worse: "kém đồng xu", few: "ít mẫu" };
+export const VERDICT_SHORT: Record<Verdict, string> = { edge: "lợi thế nhỏ", alone: "lợi thế lẻ", coin: "≈ đồng xu", worse: "kém đồng xu", few: "ít mẫu" };
 
 export const REPAINT_NOTE = SIGNAL_STATS.elliottRepaintPer100 != null
   ? `Số đếm Elliott bị vẽ lại khoảng ${Math.round(SIGNAL_STATS.elliottRepaintPer100)} lần trên 100 lần đọc: không tính vào kết luận.`
   : "";
 
-/** "Đo thực tế ở 1H: đúng 52,2% · đồng xu 49,5% · 4.945 mẫu → có lợi thế nhỏ" */
+/** "Đo thực tế ở 1H: đúng 52,2% · đồng xu 49,5% · 4.945 mẫu → có lợi thế nhỏ", and for a lone edge why it is set aside. */
 export const measuredLine = (cell: StatCell | null, verdict: Verdict, where: string) =>
-  `Đo thực tế ${where}: ${statText(cell)} → ${VERDICT_LABEL[verdict]}`;
+  `Đo thực tế ${where}: ${statText(cell)} → ${VERDICT_LABEL[verdict]}${verdict === "alone" ? `\n${ALONE_NOTE}` : ""}`;
 
 /** One line per signal of a layer on a timeframe, for a tooltip. */
 export function layerLines(layer: string, tf: string, label: string): string[] {
   return (LAYER_SIGNALS[layer] ?? []).map((id) => {
-    const cell = signalStat(id, tf);
-    return `${SIGNAL_INFO[id].label}, ${label}: ${statText(cell)} → ${VERDICT_LABEL[verdictOf(cell)]}`;
+    return `${SIGNAL_INFO[id].label}, ${label}: ${statText(signalStat(id, tf))} → ${VERDICT_LABEL[signalVerdict(id, tf)]}`;
   });
 }
 
@@ -49,7 +48,7 @@ export const REJECT_EDGE_ROWS = REJECT_EDGE.map((r) => r.text);
 export function layerTag(layer: string, tf: string, label: string): { text: string; tone: Verdict; title: string } | null {
   const v = layerVerdict(layer, tf);
   if (!v) return null;
-  const lines = layerLines(layer, tf, label);
+  const lines = [...layerLines(layer, tf, label), ...(v === "alone" ? [ALONE_NOTE] : [])];
   if (layer === "rejects" && v !== "edge" && REJECT_EDGE_ROWS.length) {
     return { text: `lợi thế khi ${REJECT_EDGE_ROWS.join(", ")}`, tone: "edge", title: [...lines, `Gộp mọi khung, có lợi thế nhỏ khi: ${REJECT_EDGE_ROWS.join(", ")} điều kiện hợp lưu. Mỗi vùng ghi rõ số đo của nó.`].join("\n") };
   }
@@ -57,7 +56,7 @@ export function layerTag(layer: string, tf: string, label: string): { text: stri
   return { text: `${VERDICT_SHORT[v]} ở ${label}`, tone: v, title: lines.join("\n") };
 }
 
-/** The layer styles with every layer whose signals did no better than a coin on `tf` drawn fainter. */
+/** The layer styles with every layer whose signals did no better than a coin on `tf`, or whose only edge there stands alone, drawn fainter. */
 export function dimLayers(styles: Partial<Record<LayerKey, LayerStyle>> | undefined, tf: string): Partial<Record<LayerKey, LayerStyle>> | undefined {
   const out: Partial<Record<LayerKey, LayerStyle>> = { ...styles };
   let any = false;
@@ -116,6 +115,5 @@ export function activeSignals(o: {
 
 /** The verdict a chip shows for a signal on the open timeframe. */
 export function chipVerdict(id: SignalId, tf: string): { verdict: Verdict; cell: StatCell | null } {
-  const cell = signalStat(id, tf);
-  return { verdict: verdictOf(cell), cell };
+  return { verdict: signalVerdict(id, tf), cell: signalStat(id, tf) };
 }

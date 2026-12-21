@@ -2,7 +2,8 @@
 // The measured track record of each signal the chart shows (signal-stats-data.js, written by
 // scripts/signal-study.mjs from real candles: gold, silver, oil, BTC, ETH on every timeframe), and what follows from
 // it: a verdict per signal and timeframe, and one conclusion built only from the signals that are live now and did
-// better than a coin on their own timeframe. Nothing here is an opinion: a signal without a measured edge says so.
+// better than a coin on their own timeframe and on a neighbouring one. Nothing here is an opinion: a signal without
+// a measured edge says so.
 import { SIGNAL_DATA } from "./signal-stats-data.js";
 
 export const SIGNAL_STATS = SIGNAL_DATA;
@@ -28,8 +29,13 @@ export const SIGNAL_INFO = {
 export const SIGNAL_IDS = Object.keys(SIGNAL_INFO);
 export const STAT_TFS = ["1m", "5m", "15m", "30m", "1h", "4h", "1D"];
 
-/** edge: better than a coin and in both halves of the history; worse: the reverse; few: under MIN_SAMPLE readings. */
-export const VERDICT_LABEL = { edge: "có lợi thế nhỏ", coin: "≈ đồng xu", worse: "kém đồng xu", few: "chưa đủ mẫu" };
+/**
+ * edge: better than a coin and in both halves of the history; worse: the reverse; few: under MIN_SAMPLE readings;
+ * alone: an edge on this timeframe with none on either neighbouring timeframe, which nothing acts on.
+ */
+export const VERDICT_LABEL = { edge: "có lợi thế nhỏ", alone: "có lợi thế nhưng đứng lẻ", coin: "≈ đồng xu", worse: "kém đồng xu", few: "chưa đủ mẫu" };
+/** Why a lone edge is set aside, in the words the interface shows. */
+export const ALONE_NOTE = "Đứng lẻ: hai khung bên cạnh không có lợi thế, nên dễ là may rủi. Biểu đồ vẽ nhạt tín hiệu này và không tính nó vào kết luận.";
 export const MIN_SAMPLE = 100;
 
 const statTf = (tf) => (tf === "1d" ? "1D" : tf);
@@ -39,8 +45,9 @@ export function signalStat(id, tf) {
 }
 
 /**
- * A cell's verdict. "edge" needs the hit rate two standard errors over the coin's (for scalp: the mean R two
- * standard errors over zero) and a positive edge in both halves of the histories, so one lucky stretch is not enough.
+ * A cell's verdict from its own figures. "edge" needs the hit rate two standard errors over the coin's (for scalp:
+ * the mean R two standard errors over zero) and a positive edge in both halves of the histories, so one lucky
+ * stretch is not enough. Never "alone": that takes the neighbouring timeframes (signalVerdict).
  */
 export function verdictOf(cell) {
   if (!cell || cell.n < MIN_SAMPLE) return "few";
@@ -49,7 +56,29 @@ export function verdictOf(cell) {
   if (cell.z <= -2 && a < 0 && b < 0) return "worse";
   return "coin";
 }
-export const signalVerdict = (id, tf) => verdictOf(signalStat(id, tf));
+
+/**
+ * An edge that stands alone: the signal has one on this timeframe and on neither neighbouring timeframe. With about
+ * a hundred cells a couple come out as an edge by luck, and luck does not line up across neighbours; a real effect
+ * usually does (structure breaks hold from 30m to 1D).
+ */
+export function edgeAlone(id, tf) {
+  const own = (t) => verdictOf(signalStat(id, t)) === "edge";
+  const i = STAT_TFS.indexOf(statTf(tf));
+  return i >= 0 && own(STAT_TFS[i]) && ![STAT_TFS[i - 1], STAT_TFS[i + 1]].some((t) => t && own(t));
+}
+
+/**
+ * The verdict of a signal on a timeframe, which the chart, the conclusion and the alerts act on: the cell's own,
+ * except that an edge standing alone is "alone" and counts for nothing.
+ */
+export const signalVerdict = (id, tf) => (edgeAlone(id, tf) ? "alone" : verdictOf(signalStat(id, tf)));
+
+/**
+ * The calendar time a timeframe's cells stand on: markets measured, and [shortest, longest] market in days, for the
+ * signals read on the newest bars (`days`) and for structure breaks, read on the whole history (`structure`).
+ */
+export const tfSpan = (tf) => SIGNAL_DATA.spans?.[tf === "1d" ? "1D" : tf] ?? null;
 
 const num = (v, d = 1) => v.toFixed(d).replace(".", ",");
 const count = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
@@ -68,8 +97,7 @@ export function statText(cell) {
 export function rejectStat(id, tf, confluence) {
   const byC = confluence == null ? null : SIGNAL_DATA.confluence?.[id]?.[confluence] ?? null;
   if (verdictOf(byC) === "edge") return { cell: byC, verdict: "edge", by: "confluence" };
-  const cell = signalStat(id, tf);
-  return { cell, verdict: verdictOf(cell), by: "tf" };
+  return { cell: signalStat(id, tf), verdict: signalVerdict(id, tf), by: "tf" };
 }
 
 /** The signals each chart layer draws. */
@@ -77,12 +105,16 @@ export const LAYER_SIGNALS = {
   chart: ["pattern"], wedges: ["wedge"], rejects: ["upthrust", "spring"], scalp: ["scalp"], candles: ["candle"],
   structure: ["structure"], elliott: ["wave4", "top", "waveC", "resume"],
 };
-/** A layer's verdict on a timeframe: edge when one of its signals has one, worse or few when all are, else coin. */
+/**
+ * A layer's verdict on a timeframe: edge when one of its signals has one, alone when the best of them is a lone
+ * edge, worse or few when all are, else coin.
+ */
 export function layerVerdict(layer, tf) {
   const ids = LAYER_SIGNALS[layer];
   if (!ids) return null;
   const v = ids.map((id) => signalVerdict(id, tf));
   if (v.includes("edge")) return "edge";
+  if (v.includes("alone")) return "alone";
   if (v.every((x) => x === "few")) return "few";
   if (v.every((x) => x === "worse" || x === "few")) return "worse";
   return "coin";
@@ -92,7 +124,7 @@ export function layerVerdict(layer, tf) {
 export function scoreRows() {
   return SIGNAL_IDS.map((id) => ({
     id, ...SIGNAL_INFO[id], all: SIGNAL_DATA.all[id] ?? null,
-    cells: STAT_TFS.map((tf) => { const cell = signalStat(id, tf); return { tf, cell, verdict: verdictOf(cell) }; }),
+    cells: STAT_TFS.map((tf) => ({ tf, cell: signalStat(id, tf), verdict: signalVerdict(id, tf) })),
   }));
 }
 
@@ -107,8 +139,9 @@ export const STRUCTURE_LATE_BARS = (() => {
 })();
 
 /**
- * One reading from the signals that are live now. Only those whose own measured verdict on their timeframe is "edge"
- * count; the rest are listed as ignored with their numbers. A signal that repaints (the Elliott count) never counts.
+ * One reading from the signals that are live now. Only those whose measured verdict on their timeframe is "edge"
+ * count; the rest, an edge that stands alone among its neighbouring timeframes included, are listed as ignored with
+ * their numbers. A signal that repaints (the Elliott count) never counts.
  * @param {{ id: string, tf: string, dir: 1|-1, text: string, strong?: boolean, confluence?: number, repaints?: boolean }[]} active
  * @returns {{ state: "none"|"up"|"down"|"mixed",
  *   counted: { id: string, tf: string, dir: 1|-1, text: string, verdict: string, cell: object|null, stat: string }[],
@@ -118,7 +151,7 @@ export function conclusion(active) {
   const rows = active.map((a) => {
     const rej = a.confluence != null && (a.id === "upthrust" || a.id === "spring") ? rejectStat(a.id, a.tf, a.confluence) : null;
     let cell = rej ? rej.cell : signalStat(a.id, a.tf);
-    const verdict = rej ? rej.verdict : verdictOf(cell);
+    const verdict = rej ? rej.verdict : signalVerdict(a.id, a.tf);
     // a break with the RSI past 30 / 70 its way: the figure measured for those, where breaks have an edge at all
     if (a.id === "structure" && a.strong && verdict === "edge" && SIGNAL_DATA.strong?.strong) cell = SIGNAL_DATA.strong.strong;
     return { ...a, cell, verdict, stat: statText(cell) };

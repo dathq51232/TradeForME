@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  SIGNAL_STATS, SIGNAL_IDS, SIGNAL_INFO, STAT_TFS, STRUCTURE_LATE_BARS, MIN_SAMPLE, LAYER_SIGNALS,
-  conclusion, layerVerdict, rejectStat, scoreRows, signalStat, signalVerdict, statText, verdictOf,
+  ALONE_NOTE, SIGNAL_STATS, SIGNAL_IDS, SIGNAL_INFO, STAT_TFS, STRUCTURE_LATE_BARS, MIN_SAMPLE, LAYER_SIGNALS, VERDICT_LABEL,
+  conclusion, edgeAlone, layerVerdict, rejectStat, scoreRows, signalStat, signalVerdict, statText, tfSpan, verdictOf,
 } from "../src/signal-stats.js";
 import { STRUCTURE_STATS, structureReliable } from "../src/structure.js";
 
@@ -96,4 +96,68 @@ test("layers and the table", () => {
   const rows = scoreRows();
   assert.equal(rows.length, SIGNAL_IDS.length);
   assert.ok(rows.every((r) => r.cells.length === STAT_TFS.length && r.label));
+});
+
+test("an edge on one timeframe with none on either neighbour stands alone", () => {
+  const own = (id, tf) => verdictOf(signalStat(id, tf));
+  let alone = 0;
+  for (const id of SIGNAL_IDS) for (const [i, tf] of STAT_TFS.entries()) {
+    const near = [STAT_TFS[i - 1], STAT_TFS[i + 1]].filter(Boolean).some((t) => own(id, t) === "edge");
+    assert.equal(edgeAlone(id, tf), own(id, tf) === "edge" && !near, `${id} ${tf}`);
+    // the verdict everything acts on is the cell's own, except for a lone edge
+    assert.equal(signalVerdict(id, tf), edgeAlone(id, tf) ? "alone" : own(id, tf), `${id} ${tf}`);
+    if (edgeAlone(id, tf)) alone++;
+  }
+  assert.ok(alone > 0, "the measured table has lone edges, or this rule tests nothing");
+  // structure breaks hold on neighbouring timeframes from 30m up; a cell without an edge is never "alone"
+  for (const tf of ["30m", "1h", "4h", "1D"]) assert.equal(signalVerdict("structure", tf), "edge", tf);
+  assert.equal(edgeAlone("structure", "5m"), false);
+  assert.equal(edgeAlone("structure", "1d"), edgeAlone("structure", "1D"));
+  assert.equal(edgeAlone("structure", "2h"), false, "an unknown timeframe has no neighbours and no edge");
+  const rows = scoreRows();
+  assert.ok(rows.every((r) => r.cells.every((c) => c.verdict === signalVerdict(r.id, c.tf))));
+  assert.ok(VERDICT_LABEL.alone && ALONE_NOTE);
+});
+
+test("a lone edge counts for nothing: not in the conclusion, not for its layer, not for an alert", () => {
+  // the scalp's edge on 15m has no edge on 5m or 30m beside it
+  assert.equal(verdictOf(signalStat("scalp", "15m")), "edge");
+  assert.equal(signalVerdict("scalp", "15m"), "alone");
+  const c = conclusion([{ id: "scalp", tf: "15m", dir: 1, text: "Scalp mua 15m" }, { id: "phase", tf: "4h", dir: -1, text: "Phá vỡ hộp xuống 4H" }]);
+  assert.equal(c.state, "none");
+  assert.deepEqual(c.ignored.map((r) => r.verdict), ["alone", "alone"]);
+  assert.match(c.ignored[0].stat, /R mỗi lệnh/, "the ignored signal still shows what it measured");
+  // beside an edge that holds on its neighbours, only that one speaks
+  const d = conclusion([{ id: "structure", tf: "1h", dir: -1, text: "Gãy đáy 1H" }, { id: "wedge", tf: "30m", dir: 1, text: "Nêm đã phá 30m" }]);
+  assert.equal(d.state, "down");
+  assert.deepEqual(d.counted.map((r) => r.text), ["Gãy đáy 1H"]);
+  // a layer whose best signal is a lone edge is not an edge layer (so the chart draws it faint)
+  assert.equal(layerVerdict("wedges", "1m"), "alone");
+  assert.equal(layerVerdict("wedges", "30m"), "alone");
+  assert.equal(layerVerdict("wedges", "5m"), "coin");
+  // one of a layer's signals with an edge that holds is enough, whatever the others are
+  assert.equal(signalVerdict("wave4", "30m"), "alone");
+  assert.equal(layerVerdict("elliott", "30m"), "edge");
+  // a reversal candle judged by its timeframe: the sell side's 1m edge stands alone, so it is no ground for an alert
+  const sell = rejectStat("upthrust", "1m", 1);
+  assert.equal(sell.by, "tf");
+  assert.equal(sell.verdict, "alone");
+  assert.equal(sell.cell, signalStat("upthrust", "1m"));
+  // judged by confluence it is measured across every timeframe: no neighbours to stand alone among
+  assert.equal(rejectStat("upthrust", "1m", 4).verdict, "edge");
+});
+
+test("every timeframe says how much calendar time its cells stand on", () => {
+  for (const tf of STAT_TFS) {
+    const x = tfSpan(tf);
+    assert.ok(x, `no span for ${tf}`);
+    assert.ok(x.markets >= 1 && x.markets <= 6);
+    assert.equal(x.symbols.length, x.markets);
+    for (const [a, b] of [x.days, x.structure]) assert.ok(a > 0 && a <= b, `${tf} ${a}..${b}`);
+    // structure is read on the whole history, the rest on its newest bars: never a shorter stretch
+    assert.ok(x.structure[1] >= x.days[1]);
+  }
+  assert.equal(tfSpan("1d"), tfSpan("1D"));
+  assert.equal(tfSpan("2h"), null);
+  assert.ok(SIGNAL_STATS.bars > 0);
 });

@@ -7,7 +7,7 @@ import { ema, rsiOf } from "@qt/core/indicators";
 import { closeLevels } from "@qt/core/patterns";
 import type { ElliottCount } from "@qt/core/elliott";
 import type { ConfluenceItem } from "@qt/core/patterns";
-import { SIGNAL_STATS, VERDICT_LABEL, conclusion, signalStat, statText, verdictOf, type ActiveSignal, type JudgedSignal } from "@qt/core/signal-stats";
+import { ALONE_NOTE, SIGNAL_STATS, VERDICT_LABEL, conclusion, signalStat, signalVerdict, statText, verdictOf, type ActiveSignal, type JudgedSignal } from "@qt/core/signal-stats";
 import { REPAINT_NOTE } from "./measured";
 
 /** The Upthrust / Spring confluence checklist shown under the reading (built in terminal.tsx). */
@@ -186,7 +186,8 @@ const VERDICT_HEAD = { up: "▲ Nghiêng tăng · lợi thế nhỏ", down: "▼
 
 /**
  * The one conclusion: which way the live signals with a measured edge point, each with its own measured figures; the
- * other live signals are listed under it with what they scored. No measured edge is the normal state.
+ * other live signals, those whose edge stands alone among the neighbouring timeframes included, are listed under it
+ * with what they scored. No measured edge is the normal state.
  */
 function ConclusionCard({ c, price }: { c: ReturnType<typeof conclusion>; price: string }) {
   const item = (r: JudgedSignal) => (
@@ -198,17 +199,18 @@ function ConclusionCard({ c, price }: { c: ReturnType<typeof conclusion>; price:
   return (
     <div className="grid gap-1" aria-label="Kết luận theo số đo">
       <div className={`rounded border px-2 py-1 font-medium ${VERDICT_BOX[c.state]}`}
-        title={`Chỉ tính những tín hiệu đang bật mà loại của nó, ở đúng khung của nó, từng hơn tung đồng xu khi đo trên ${SIGNAL_STATS.candles.toLocaleString("vi-VN")} nến thật (đo ngày ${SIGNAL_STATS.measured.split("-").reverse().join("/")}). Lợi thế đo được chỉ vài điểm phần trăm, chưa tính phí và spread.`}>
+        title={`Chỉ tính những tín hiệu đang bật mà loại của nó, ở đúng khung của nó, từng hơn tung đồng xu khi đo trên ${SIGNAL_STATS.candles.toLocaleString("vi-VN")} nến thật (đo ngày ${SIGNAL_STATS.measured.split("-").reverse().join("/")}), và lợi thế đó không đứng lẻ: ít nhất một khung bên cạnh cũng có. Lợi thế đo được chỉ vài điểm phần trăm, chưa tính phí và spread.`}>
         {VERDICT_HEAD[c.state]}
         {price && <span className="float-right font-mono font-normal">{price}</span>}
       </div>
       {c.counted.length > 0 ? <ul className="grid gap-1">{c.counted.map(item)}</ul>
-        : <p className="text-muted">Không tín hiệu nào đang bật từng hơn tung đồng xu ở khung của nó. Đây là trạng thái thường gặp nhất.</p>}
+        : <p className="text-muted">Không tín hiệu nào đang bật có lợi thế đo được đủ tin ở khung của nó. Đây là trạng thái thường gặp nhất.</p>}
       {c.ignored.length > 0 && (
         <details className="text-muted">
           <summary className="cursor-pointer hover:text-foreground">{c.ignored.length} tín hiệu khác đang bật, không tính</summary>
           <ul className="mt-1 grid gap-1">{c.ignored.map(item)}</ul>
           {c.ignored.some((r) => r.repaints) && REPAINT_NOTE && <p className="mt-1 text-muted/70">{REPAINT_NOTE}</p>}
+          {c.ignored.some((r) => r.verdict === "alone") && <p className="mt-1 text-muted/70">{ALONE_NOTE}</p>}
         </details>
       )}
       <a href="/stats#thanh-tich" className="text-[11px] text-accent hover:underline">Bảng thành tích đo thật của từng tín hiệu ›</a>
@@ -225,7 +227,7 @@ const when = (t: number) => new Date(t * 1000).toLocaleString("vi-VN", { day: "2
 function PhaseCard({ bars, digits, tf, tfLabel }: { bars: Bar[]; digits: number; tf: string; tfLabel: string }) {
   const p: PhaseSummary | null = useMemo(() => phaseSummary(bars), [bars]);
   if (!p) return null;
-  const cell = signalStat("phase", tf), v = verdictOf(cell);
+  const cell = signalStat("phase", tf), v = signalVerdict("phase", tf);
   const tone = p.state === 1 ? "up" : p.state === -1 ? "down" : "side";
   const buf = PHASE_DEFAULTS.breakAtr * p.atr;
   return (
@@ -249,7 +251,7 @@ function PhaseCard({ bars, digits, tf, tfLabel }: { bars: Bar[]; digits: number;
         ) : null}
         {p.last && <li className="text-muted">Tín hiệu gần nhất: {eventText(p.last)} · {when(p.last.time)}</li>}
       </ul>
-      <p className={v === "edge" ? "text-foreground/80" : "text-muted/70"} title="Sau nến phá vỡ hộp, giá đi tiếp 1,5 ATR theo hướng phá trước khi quay lại 1,5 ATR: bao nhiêu lần, so với một lần vào ngẫu nhiên trên cùng dữ liệu">
+      <p className={v === "edge" ? "text-foreground/80" : "text-muted/70"} title={`Sau nến phá vỡ hộp, giá đi tiếp 1,5 ATR theo hướng phá trước khi quay lại 1,5 ATR: bao nhiêu lần, so với một lần vào ngẫu nhiên trên cùng dữ liệu${v === "alone" ? `\n${ALONE_NOTE}` : ""}`}>
         Đo thực tế phá vỡ hộp ở {tfLabel}: {statText(cell)} → {VERDICT_LABEL[v]}
       </p>
     </section>
