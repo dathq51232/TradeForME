@@ -6,6 +6,23 @@ import { useFormStatus } from "react-dom";
 export const inputCls =
   "w-full rounded-xl border border-border bg-background py-3 pl-11 pr-11 text-sm text-foreground placeholder:text-muted/60 transition focus:border-up focus:outline-none focus:ring-4 focus:ring-up/15";
 
+/** The box of a sign-in form: the brand on small screens (or always, where nothing beside it shows it), title, form. */
+export function Card({ title, sub, brand = "lg:hidden", children }: { title: string; sub: string; brand?: string; children: ReactNode }) {
+  return (
+    <div className="qt-rise w-full max-w-md rounded-2xl border border-border bg-panel/80 p-7 shadow-2xl shadow-black/40 backdrop-blur sm:p-8">
+      <div className={`mb-6 flex items-center gap-2.5 ${brand}`}>
+        <span className="grid size-9 place-items-center rounded-lg bg-gradient-to-br from-up to-accent">
+          <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="#04130a" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 17 9 11 13 15 21 7" /><polyline points="15 7 21 7 21 13" /></svg>
+        </span>
+        <span className="font-bold">Quant Terminal <span className="text-up">Cloud</span></span>
+      </div>
+      <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+      <p className="mt-1.5 text-sm text-muted">{sub}</p>
+      {children}
+    </div>
+  );
+}
+
 export function Field({ label, icon, children }: { label: string; icon: ReactNode; children: ReactNode }) {
   return (
     <label className="block">

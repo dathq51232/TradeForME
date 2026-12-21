@@ -70,6 +70,8 @@ Mở http://localhost:3000. Muốn chạy Supabase cục bộ (cần Docker): `n
 2. Authentication → Users → Add user: nhập đúng email đó và mật khẩu, bật Auto Confirm User. Tài khoản có quyền admin ngay.
 3. Vào web tại `/login?mode=email`.
 
+Quên mật khẩu: bấm "Quên mật khẩu?" ở trang đó, rồi mở liên kết trong email bằng đúng trình duyệt vừa gửi yêu cầu. Địa chỉ web phải có trong Authentication → URL Configuration. Khi chưa cài SMTP riêng, Supabase chỉ gửi email tới thành viên của tổ chức Supabase và chỉ vài email mỗi giờ.
+
 ## Thành viên dùng mã
 
 Thành viên vào app bằng một mã dạng `QT-XXXX-XXXX-XXXX-XXXX`, không phải cho biết tên, email hay số điện thoại.

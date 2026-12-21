@@ -4,6 +4,8 @@ import { memberLabel } from "@qt/shared/member-code";
 /** Pages built on MT5 accounts and copy trading, and the admin's: not for members. */
 const NOT_FOR_MEMBERS = ["/dashboard", "/accounts", "/copy", "/admin"];
 export const MEMBER_HOME = "/charts";
+/** Where the link of a "forgot password" email ends up. */
+export const NEW_PASSWORD = "/login/new-password";
 export const forMembers = (path: string) => !NOT_FOR_MEMBERS.some((p) => path === p || path.startsWith(p + "/"));
 
 export type Member = { no: number; label: string; /** unix seconds, null: no end */ exp: number | null };

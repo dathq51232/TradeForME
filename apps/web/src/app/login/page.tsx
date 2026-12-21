@@ -21,7 +21,8 @@ async function LoginForm({ searchParams }: { searchParams: PageProps<"/login">["
   const info = one(sp.info);
   const next = one(sp.next) ?? "";
   const email = one(sp.email) ?? "";
-  const mode: AuthMode = one(sp.mode) === "email" ? "email" : "code";
+  const asked = one(sp.mode);
+  const mode: AuthMode = asked === "email" || asked === "forgot" ? asked : "code";
   // key: reset the client form state each time the server redirects back with a new message
   return (
     <AuthForm
