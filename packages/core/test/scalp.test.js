@@ -130,7 +130,7 @@ test("scalp book: a trade left running while the candles in between were never r
 test("the RSI indicator draws a divergence only once the candle that confirms it has closed", () => {
   const bars = load("btc-1d.json");
   const d = divergences(bars, rsiOf(bars.map((b) => b.close), 14), { left: 5, right: 5 }).at(-1);
-  const names = (n) => compute("rsiTools", bars.slice(0, n)).priceMarkers.filter((m) => m.time === bars[d.i2].time && m.text === d.name).length;
+  const names = (n) => compute("rsiTools", bars.slice(0, n)).priceMarkers.filter((m) => m.time === bars[d.confirmed].time && m.text === d.name).length;
   assert.equal(names(d.confirmed + 1), 0, "its candle is still the last one");
   assert.equal(names(d.confirmed + 2), 1, "the next candle has opened");
 });

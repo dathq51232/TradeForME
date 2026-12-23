@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { seriesPivots, oscTrendlines, divergences, volumeSpikes, layoutSegments } from "../src/rsi-tools.js";
+import { seriesPivots, oscTrendlines, trendlineBreaks, divergences, volumeSpikes, layoutSegments } from "../src/rsi-tools.js";
 import { compute, BY_ID } from "../src/indicators.js";
 
 // Binance 15m klines -> bars
@@ -44,6 +44,14 @@ test("an unbroken line runs on to the right for as long again as its touches spa
   const res = oscTrendlines(v, { depth: 3, tol: 0.5 }).filter((l) => l.side === "res");
   assert.ok(res.every((l) => !l.broken));
   assert.ok(res.some((l) => l.end === v.length - 1));
+});
+
+test("a break is seen on the bar that closes through the line, or once its second touch is a pivot", () => {
+  const opts = { depth: 3, tol: 0.5 };
+  assert.equal(trendlineBreaks(fallingResistance(), opts).find((l) => l.side === "res" && l.end === 62).seen, 62);
+  // the last touch is bar 60: broken on 61, but a pivot only once 63 has closed... which never comes, as 61 is higher
+  assert.ok(trendlineBreaks(fallingResistance(61), opts).every((l) => l.i2 !== 60));
+  for (const l of trendlineBreaks(fallingResistance(), opts)) assert.ok(l.seen >= l.end && l.seen >= l.i2 + 3);
 });
 
 test("supports mirror resistances", () => {
@@ -113,4 +121,19 @@ test("the rsiTools indicator on real 15m BTC bars: one value per bar for every o
   }
   assert.ok(out.priceMarkers.some((m) => m.text.startsWith("Vol ×")), "marks volume spikes on the price");
   for (let i = 1; i < out.markers.length; i++) assert.ok(out.markers[i].time >= out.markers[i - 1].time);
+});
+
+test("an RSI arrow, once drawn, never moves and never goes: the chart of any earlier moment has the same ones", () => {
+  const bars = btc15m();
+  const arrows = (n) => {
+    const out = compute("rsiTools", bars.slice(0, n));
+    return [...out.markers, ...out.priceMarkers.filter((m) => m.shape !== "circle")].map((m) => `${m.time} ${m.position} ${m.text}`);
+  };
+  const all = arrows(bars.length);
+  assert.ok(all.some((x) => x.endsWith("Phá")) && all.some((x) => x.endsWith("Thủng")) && all.some((x) => /kỳ|tụ/.test(x)));
+  for (let n = 60; n < bars.length; n += 7) {
+    // everything up to the last closed bar, and nothing on the bar still forming
+    const lastClosed = bars[n - 2].time;
+    assert.deepEqual(arrows(n).sort(), all.filter((x) => Number(x.split(" ")[0]) <= lastClosed).sort(), `cut at ${n}`);
+  }
 });

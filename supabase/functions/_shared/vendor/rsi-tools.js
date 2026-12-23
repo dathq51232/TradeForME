@@ -49,17 +49,56 @@ export function seriesPivots(values, left = 3, right = left) {
  *   touches: number, at: (i: number) => number }[]} oldest first
  */
 export function oscTrendlines(values, opts = {}) {
-  const { depth = 3, minSpan = 6, maxSpan = 90, tol = 1.5, breakTol = 1, lookback = 300, max = 6, maxSlope = 0.6 } = opts;
+  const o = { ...TREND_DEFAULTS, ...opts }, t = values.length - 1;
+  const cands = trendCandidates(values, o);
+  return ["res", "sup"].flatMap((side) => linesAt(cands[side], t, o)).map(({ of: _of, ...l }) => l).sort((a, b) => a.i1 - b.i1);
+}
+
+/**
+ * The breaks of those trendlines as they were seen at the time: at every bar, only with the values up to it. `seen`
+ * is the bar whose close showed the break: the one that went through the line, or, when that came before the second
+ * touch was known to be a pivot (`depth` bars later), the bar that made it one. Later values never move, add or
+ * remove an earlier break, though the line itself may give way to a better one in oscTrendlines.
+ * @param {number[]} values the RSI
+ * @param {object} [opts] as in oscTrendlines
+ * @returns {(ReturnType<typeof oscTrendlines>[number] & { seen: number })[]} in the order they were seen
+ */
+export function trendlineBreaks(values, opts = {}) {
+  const o = { ...TREND_DEFAULTS, ...opts }, n = values.length;
+  const cands = trendCandidates(values, o);
+  const out = [];
+  for (const side of ["res", "sup"]) {
+    const byBar = new Map(); // bar -> lines whose break shows on it
+    for (const c of cands[side]) {
+      if (c.breakAt == null) continue;
+      const seen = Math.max(c.breakAt, c.known);
+      if (seen < n) byBar.set(seen, (byBar.get(seen) ?? new Set()).add(c));
+    }
+    for (const [seen, set] of byBar) {
+      // one break a bar on each side: the line with the most touches
+      const l = linesAt(cands[side], seen, o).find((x) => set.has(x.of));
+      if (!l) continue;
+      const { of: _of, ...line } = l;
+      out.push({ ...line, seen });
+    }
+  }
+  return out.sort((a, b) => a.seen - b.seen);
+}
+
+const TREND_DEFAULTS = { depth: 3, minSpan: 6, maxSpan: 90, tol: 1.5, breakTol: 1, lookback: 300, max: 6, maxSlope: 0.6 };
+
+/** Every line through two pivots that nothing between them crosses, by side, the latest second touch first. Each
+ * says when it is `known` (its second pivot confirmed) and where the values first close through it (`breakAt`). */
+function trendCandidates(values, { depth, minSpan, maxSpan, tol, breakTol, maxSlope }) {
   const n = values.length;
   const piv = seriesPivots(values, depth, depth);
-  const lines = [];
+  const out = {};
   for (const side of ["res", "sup"]) {
     const s = side === "res" ? 1 : -1; // +1: values must stay under the line
     const pts = piv.filter((p) => p.kind === (side === "res" ? "H" : "L"));
-    const cands = [];
+    const cands = (out[side] = []);
     for (let b = pts.length - 1; b >= 1; b--) {
       const q = pts[b];
-      if (q.i < n - lookback) break;
       for (let a = b - 1; a >= Math.max(0, b - 4); a--) {
         const p = pts[a];
         const span = q.i - p.i;
@@ -72,31 +111,43 @@ export function oscTrendlines(values, opts = {}) {
         for (let k = p.i + 1; k < q.i && ok; k++) if (finite(values[k]) && s * (values[k] - at(k)) > tol) ok = false;
         if (!ok) continue;
         let touches = 0;
-        for (const m of pts) if (m.i >= p.i && m.i <= q.i && Math.abs(m.v - at(m.i)) <= tol) touches++;
+        for (let m = a; m <= b; m++) if (Math.abs(pts[m].v - at(pts[m].i)) <= tol) touches++;
         // run on to the right until the oscillator closes through the line
-        const limit = Math.min(n - 1, q.i + Math.max(span, 12));
-        let end = limit, broken = false;
-        for (let k = q.i + 1; k <= limit; k++) {
-          if (!finite(values[k])) continue;
-          if (s * (values[k] - at(k)) > breakTol) { end = k; broken = true; break; }
+        const limit = q.i + Math.max(span, 12);
+        let breakAt = null;
+        for (let k = q.i + 1; k <= Math.min(n - 1, limit); k++) {
+          if (finite(values[k]) && s * (values[k] - at(k)) > breakTol) { breakAt = k; break; }
         }
-        if (Math.min(at(p.i), at(end)) < 0 || Math.max(at(p.i), at(end)) > 100) continue;
-        cands.push({ side, i1: p.i, v1: p.v, i2: q.i, v2: q.v, end, broken, touches, at });
+        cands.push({ side, i1: p.i, v1: p.v, i2: q.i, v2: q.v, touches, at, known: q.i + depth, limit, breakAt });
       }
     }
-    cands.sort((x, y) => y.touches - x.touches || (y.i2 - y.i1) - (x.i2 - x.i1) || y.i2 - x.i2);
-    const kept = [];
-    for (const c of cands) {
-      const clash = kept.some((k) => {
-        const lo = Math.max(k.i1, c.i1), hi = Math.min(k.end, c.end);
-        return hi - lo > 0.4 * Math.min(k.end - k.i1, c.end - c.i1);
-      });
-      if (!clash) kept.push(c);
-      if (kept.length >= max) break;
-    }
-    lines.push(...kept);
   }
-  return lines.sort((a, b) => a.i1 - b.i1);
+  return out;
+}
+
+/** The lines to draw at bar `t` out of one side's candidates, best first, using nothing after it. */
+function linesAt(cands, t, { lookback, max }) {
+  // the candidates run from the latest second touch to the earliest: skip to the first one known at `t`
+  let lo = 0, hi = cands.length;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (cands[m].known > t) lo = m + 1; else hi = m; }
+  const live = [];
+  for (let j = lo; j < cands.length && cands[j].i2 > t - lookback; j++) {
+    const c = cands[j], broken = c.breakAt != null && c.breakAt <= t;
+    const end = broken ? c.breakAt : Math.min(t, c.limit);
+    if (Math.min(c.v1, c.at(end)) < 0 || Math.max(c.v1, c.at(end)) > 100) continue;
+    live.push({ side: c.side, i1: c.i1, v1: c.v1, i2: c.i2, v2: c.v2, end, broken, touches: c.touches, at: c.at, of: c });
+  }
+  live.sort((x, y) => y.touches - x.touches || (y.i2 - y.i1) - (x.i2 - x.i1) || y.i2 - x.i2);
+  const kept = [];
+  for (const c of live) {
+    const clash = kept.some((k) => {
+      const from = Math.max(k.i1, c.i1), to = Math.min(k.end, c.end);
+      return to - from > 0.4 * Math.min(k.end - k.i1, c.end - c.i1);
+    });
+    if (!clash) kept.push(c);
+    if (kept.length >= max) break;
+  }
+  return kept;
 }
 
 export const DIVERGENCE_NAMES = {

@@ -3,7 +3,7 @@
 // TradingView's built-ins: RMA-based RSI/ATR/ADX, SMA-seeded EMA, population stdev.
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
-import { DIVERGENCE_NAMES, divergences, layoutSegments, oscTrendlines, volumeSpikes } from "./rsi-tools.js";
+import { DIVERGENCE_NAMES, divergences, layoutSegments, oscTrendlines, trendlineBreaks, volumeSpikes } from "./rsi-tools.js";
 import { END_COLOR, PHASE_COLOR, PHASE_LABEL, eventText, marketPhase } from "./phase.js";
 
 const N = NaN;
@@ -1183,23 +1183,26 @@ export const INDICATORS = [
       const markers = [], priceMarkers = [];
       const t = (i) => bars[Math.min(i, n - 1)].time;
 
-      // trendlines, and a mark where RSI closes through one
-      const lines = oscTrendlines(value, { depth: p.depth, tol: p.tol });
+      // Every arrow stands on the bar whose close first showed it, and stays: what is seen looking back is what was
+      // there to act on. The bar still forming gets none, as its RSI can yet turn back.
+
+      // trendlines, and a mark where RSI closes through one: a broken line is drawn as it was then, with its mark
+      const opts = { depth: p.depth, tol: p.tol };
+      const breaks = trendlineBreaks(value, opts).filter((l) => l.seen < n - 1);
+      const lines = [...breaks, ...oscTrendlines(value, opts).filter((l) => !l.broken || l.end === n - 1)];
       const seg = (l) => ({ i1: l.i1, v1: l.v1, i2: l.end, v2: l.at(l.end) });
       const res = layoutSegments(lines.filter((l) => l.side === "res").map(seg), n, 4);
       const sup = layoutSegments(lines.filter((l) => l.side === "sup").map(seg), n, 4);
       res.forEach((a, k) => (out[`res${k + 1}`] = a));
       sup.forEach((a, k) => (out[`sup${k + 1}`] = a));
-      for (const l of lines) {
-        if (!l.broken) continue;
+      for (const l of breaks) {
         markers.push(l.side === "res"
-          ? { time: t(l.end), position: "belowBar", shape: "arrowUp", color: "#26a69a", text: "Phá" }
-          : { time: t(l.end), position: "aboveBar", shape: "arrowDown", color: "#ef5350", text: "Thủng" });
+          ? { time: t(l.seen), position: "belowBar", shape: "arrowUp", color: "#26a69a", text: "Phá" }
+          : { time: t(l.seen), position: "aboveBar", shape: "arrowDown", color: "#ef5350", text: "Thủng" });
       }
 
-      // divergence: a line on the RSI and one on the price, and the name at the second pivot
-      // one confirmed on the last bar waits for it to close: while that candle moves, its RSI can still pass the pivot
-      // and take the divergence off the chart again
+      // divergence: a line on the RSI and one on the price between the two pivots, and the name on the bar that made
+      // the second one a pivot (`right` bars later): that is when the divergence was known
       const divs = divergences(bars, value, { left: p.divLeft, right: p.divRight, hidden: p.hidden !== "Off" }).filter((d) => d.confirmed < n - 1);
       const bull = divs.filter((d) => d.kind === "bull" || d.kind === "hiddenBull");
       const bear = divs.filter((d) => d.kind === "bear" || d.kind === "hiddenBear");
@@ -1211,7 +1214,7 @@ export const INDICATORS = [
       layoutSegments(bear.map(pSeg), n, 2).forEach((a, k) => (out[`bearP${k + 1}`] = a));
       for (const d of divs) {
         const up = d.kind === "bull" || d.kind === "hiddenBull";
-        const m = { time: t(d.i2), position: up ? "belowBar" : "aboveBar", shape: up ? "arrowUp" : "arrowDown", color: up ? "#22c55e" : "#f43f5e", text: DIVERGENCE_NAMES[d.kind] };
+        const m = { time: t(d.confirmed), position: up ? "belowBar" : "aboveBar", shape: up ? "arrowUp" : "arrowDown", color: up ? "#22c55e" : "#f43f5e", text: DIVERGENCE_NAMES[d.kind] };
         markers.push(m);
         priceMarkers.push(m);
       }
