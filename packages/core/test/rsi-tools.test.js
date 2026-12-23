@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { seriesPivots, oscTrendlines, trendlineBreaks, divergences, volumeSpikes, layoutSegments } from "../src/rsi-tools.js";
+import { seriesPivots, oscTrendlines, trendlineBreaks, divergences, doublePatterns, volumeSpikes, layoutSegments } from "../src/rsi-tools.js";
 import { compute, BY_ID } from "../src/indicators.js";
 
 // Binance 15m klines -> bars
@@ -84,6 +84,19 @@ test("divergence: hội tụ, phân kỳ, and their hidden forms", () => {
   assert.deepEqual([d.i1, d.i2, d.p1, d.p2, d.r1, d.r2, d.confirmed, d.name], [10, 30, 100, 95, 25, 32, 35, "Hội tụ"]);
 });
 
+test("double tops and bottoms: a run into the level, a second try that fails, and a turn away", () => {
+  const flat = Array.from({ length: 12 }, (_, i) => 45 + (i % 2)); // no run into anything
+  const m = [...flat, 52, 60, 66, 64.5, 65, 61, 58, 55];
+  const got = (v, o) => doublePatterns(v, o).map((d) => [d.kind, d.i1, d.i2, d.confirmed]);
+  assert.deepEqual(got(m), [["M", 14, 16, 18]], "61 is only 4 points off the second high, 58 is past it");
+  assert.deepEqual(got(m.map((x) => 100 - x)), [["W", 14, 16, 18]], "a W is an M upside down");
+  assert.deepEqual(got(m.slice(0, 18)), [], "not before the turn");
+  assert.deepEqual(got([...flat, 52, 60, 66, 64.5, 65, 75, 58, 55]), [], "a close past the two highs first: no M");
+  assert.deepEqual(got([...flat, 52, 60, 66, 62, 61, 55, 50]), [], "one high is not two");
+  assert.deepEqual(got([...flat, 46, 47, 48, 46.5, 47.5, 43, 40]), [], "no run into the level");
+  assert.deepEqual(got([...flat, 52, 60, 74, 64, 66, 61, 55]), [], "the second high is too far below the first");
+});
+
 test("volume spikes compare with the average of the bars before", () => {
   const bars = Array.from({ length: 30 }, (_, i) => bar(i, 100, 102, 100, true));
   bars[25] = bar(25, 100, 102, 400, false);
@@ -119,6 +132,12 @@ test("the rsiTools indicator on real 15m BTC bars: one value per bar for every o
   for (const m of [...out.markers, ...out.priceMarkers]) {
     assert.ok(times.has(m.time) && ["aboveBar", "belowBar"].includes(m.position) && ["arrowUp", "arrowDown", "circle"].includes(m.shape), JSON.stringify(m));
   }
+  assert.ok(out.boxes.length >= out.markers.filter((m) => m.text === "M" || m.text === "W").length, "a box for each double top and bottom");
+  for (const b of out.boxes) assert.ok(times.has(b.from) && times.has(b.to) && b.from < b.to && b.low < b.high && /^#[0-9a-f]{6}$/.test(b.color), JSON.stringify(b));
+  assert.ok(out.markers.some((m) => m.text === "M") && out.markers.some((m) => m.text === "W"));
+  assert.ok(!out.priceMarkers.some((m) => m.text === "M" || m.text === "W"), "on the RSI only");
+  const off = compute("rsiTools", bars, { double: "Off" });
+  assert.ok(!off.markers.some((m) => m.text === "M" || m.text === "W") && off.boxes.length === 0);
   assert.ok(out.priceMarkers.some((m) => m.text.startsWith("Vol ×")), "marks volume spikes on the price");
   for (let i = 1; i < out.markers.length; i++) assert.ok(out.markers[i].time >= out.markers[i - 1].time);
 });
@@ -127,10 +146,11 @@ test("an RSI arrow, once drawn, never moves and never goes: the chart of any ear
   const bars = btc15m();
   const arrows = (n) => {
     const out = compute("rsiTools", bars.slice(0, n));
-    return [...out.markers, ...out.priceMarkers.filter((m) => m.shape !== "circle")].map((m) => `${m.time} ${m.position} ${m.text}`);
+    return [...out.markers, ...out.priceMarkers.filter((m) => m.shape !== "circle")].map((m) => `${m.time} ${m.position} ${m.text}`)
+      .concat(out.boxes.filter((b) => b.high - b.low !== 3).map((b) => `${b.to} box ${b.from} ${b.low} ${b.high}`));
   };
   const all = arrows(bars.length);
-  assert.ok(all.some((x) => x.endsWith("Phá")) && all.some((x) => x.endsWith("Thủng")) && all.some((x) => /kỳ|tụ/.test(x)));
+  assert.ok(all.some((x) => x.endsWith("Phá")) && all.some((x) => x.endsWith("Thủng")) && all.some((x) => /kỳ|tụ/.test(x)) && all.some((x) => x.endsWith(" M")) && all.some((x) => x.endsWith(" W")));
   for (let n = 60; n < bars.length; n += 7) {
     // everything up to the last closed bar, and nothing on the bar still forming
     const lastClosed = bars[n - 2].time;

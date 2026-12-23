@@ -3,7 +3,7 @@
 // TradingView's built-ins: RMA-based RSI/ATR/ADX, SMA-seeded EMA, population stdev.
 // Every series is a plain array the same length as the bars; missing values are NaN.
 
-import { DIVERGENCE_NAMES, divergences, layoutSegments, oscTrendlines, trendlineBreaks, volumeSpikes } from "./rsi-tools.js";
+import { DIVERGENCE_NAMES, divergences, doublePatterns, layoutSegments, oscTrendlines, trendlineBreaks, volumeSpikes } from "./rsi-tools.js";
 import { END_COLOR, PHASE_COLOR, PHASE_LABEL, eventText, marketPhase } from "./phase.js";
 
 const N = NaN;
@@ -1162,6 +1162,7 @@ export const INDICATORS = [
       { key: "divLeft", label: "Divergence: pivot bars left", type: "int", default: 5, min: 1 },
       { key: "divRight", label: "Divergence: pivot bars right", type: "int", default: 5, min: 1 },
       { key: "hidden", label: "Hidden divergence", type: "select", options: ["On", "Off"], default: "On" },
+      { key: "double", label: "Double top / bottom (M, W)", type: "select", options: ["On", "Off"], default: "On" },
       { key: "volLength", label: "Volume: average of last bars", type: "int", default: 20, min: 2 },
       { key: "volMult", label: "Volume: spike at × average", type: "float", default: 2.5, min: 1 },
     ],
@@ -1217,6 +1218,22 @@ export const INDICATORS = [
         const m = { time: t(d.confirmed), position: up ? "belowBar" : "aboveBar", shape: up ? "arrowUp" : "arrowDown", color: up ? "#22c55e" : "#f43f5e", text: DIVERGENCE_NAMES[d.kind] };
         markers.push(m);
         priceMarkers.push(m);
+      }
+
+      // small double tops and bottoms: a pale box from the first high (low) to the bar that turned away, as high as
+      // the pattern itself, and a dot, not an arrow, on that bar. When RSI had just closed through a trendline on its
+      // way there, the break gets a small box too (inside the pattern it needs none). A reading aid: traded on their own they had no edge on any
+      // timeframe measured, with a break before them or without.
+      const doubles = p.double === "Off" ? [] : doublePatterns(value).filter((d) => d.confirmed < n - 1);
+      out.boxes = [];
+      for (const d of doubles) {
+        const color = d.kind === "M" ? "#f43f5e" : "#22c55e", ends = [d.v1, d.v2, d.neck];
+        const from = breaks.filter((l) => l.side === (d.kind === "M" ? "res" : "sup") && l.seen >= d.i1 - 10 && l.seen < d.i1).pop();
+        if (from) out.boxes.push({ from: t(from.seen - 1), to: t(from.seen + 1), low: value[from.seen] - 1.5, high: value[from.seen] + 1.5, color });
+        out.boxes.push({ from: t(d.i1 - 1), to: t(d.confirmed), low: Math.min(...ends) - 0.5, high: Math.max(...ends) + 0.5, color });
+        markers.push(d.kind === "M"
+          ? { time: t(d.confirmed), position: "aboveBar", shape: "circle", color: "#f43f5e", text: "M" }
+          : { time: t(d.confirmed), position: "belowBar", shape: "circle", color: "#22c55e", text: "W" });
       }
 
       // volume coming in: on the price, under an up bar (buying) or over a down bar (selling)

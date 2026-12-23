@@ -7,6 +7,7 @@ import {
 import { BY_ID, compute } from "@qt/core/indicators";
 import { NO_LIVE, useLiveBar, withLive, type LiveBarStore } from "./live-bar";
 import { htfCandles } from "./feed";
+import { PaneBoxes, asBoxes } from "./pane-boxes";
 import { ChartOverlay, PRICE_LINE_DEFAULT, SHAPE_POINTS, STATUS_TEXT, TimeIndex, chartTheme, luminance, type OutputStyle, type ChartTheme, type AutoDraw, type ChartStyle, type HandlePart, type ChartEvent, type Pt, type Shape, type ShapeKind } from "./chart-overlay";
 
 export type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
@@ -143,6 +144,7 @@ type Computed = { out: Record<string, unknown> }[];
 function markSignature(computed: Computed, n: number) {
   const parts: string[] = [];
   for (const { out } of computed) {
+    if (Array.isArray(out.boxes)) parts.push(`${out.boxes.length}`);
     for (const k of ["markers", "priceMarkers"]) {
       const list = out[k];
       if (!Array.isArray(list)) continue;
@@ -721,6 +723,8 @@ function PriceChartView(props: Props) {
       if (def.overlay) allMarkers.push(...asMarkers(out.markers));
       // an indicator in its own pane marks that pane, and may mark the price too (priceMarkers)
       else if (first && Array.isArray(out.markers) && out.markers.length) createSeriesMarkers(first, asMarkers(out.markers));
+      const boxes = def.overlay || !first ? [] : asBoxes(out.boxes);
+      if (first && boxes.length) first.attachPrimitive(new PaneBoxes(boxes));
       if (!panesOnly) allMarkers.push(...asMarkers(out.priceMarkers));
     }
     for (const { signal, ...m } of panesOnly ? [] : tradeMarkers) {

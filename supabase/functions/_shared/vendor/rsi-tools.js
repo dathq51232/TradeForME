@@ -1,6 +1,6 @@
 // GENERATED from packages/core/src/rsi-tools.js by scripts/vendor-core.mjs. Do not edit: change the source and run the script.
 // RSI reading tools: trendlines drawn on the RSI the way a trader draws them, regular and hidden divergence
-// between price and RSI (hội tụ / phân kỳ), and volume spikes. Pure functions over arrays and bars
+// between price and RSI (hội tụ / phân kỳ), small double tops and bottoms (M / W), and volume spikes. Pure functions over arrays and bars
 // { time, open, high, low, close, volume }; no DOM, no network. A reading aid, not signals.
 
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
@@ -148,6 +148,53 @@ function linesAt(cands, t, { lookback, max }) {
     if (kept.length >= max) break;
   }
   return kept;
+}
+
+/**
+ * Small double tops (M) and double bottoms (W) on an oscillator: it runs at least `leg` points into a high, comes
+ * back to about the same level (`tol`) within `maxGap` values, and then closes under the dip between the two and at
+ * least `turn` points off the second high. That close is `confirmed`: nothing after it moves or removes the pattern.
+ * A close more than 1 point past the two highs first, or `wait` values without a turn, and there is none.
+ * The dip itself may be small: what tells an M from noise is the run before it and the turn after it.
+ * @param {number[]} values the RSI
+ * @param {{ minGap?: number, maxGap?: number, tol?: number, back?: number, leg?: number, turn?: number, wait?: number }} [opts]
+ *   back: the values before the first high it must top, and within which the run into it is measured
+ * @returns {{ kind: "M"|"W", i1: number, v1: number, i2: number, v2: number, neck: number, confirmed: number }[]}
+ *   in the order they were confirmed; on each side a pattern starts after the one before it was confirmed
+ */
+export function doublePatterns(values, opts = {}) {
+  const { minGap = 2, maxGap = 12, tol = 6, back = 10, leg = 8, turn = 4, wait = 10 } = opts;
+  const piv = seriesPivots(values, 1, 1);
+  const out = [];
+  for (const kind of ["M", "W"]) {
+    const s = kind === "M" ? 1 : -1; // W: the same on the values turned upside down
+    const pts = piv.filter((p) => p.kind === (s > 0 ? "H" : "L"));
+    const found = [];
+    for (let a = 0; a < pts.length; a++) {
+      const p = pts[a];
+      if (p.i < back) continue;
+      let hi = -Infinity, lo = Infinity;
+      for (let k = p.i - back; k < p.i; k++) { hi = Math.max(hi, s * values[k]); lo = Math.min(lo, s * values[k]); }
+      if (!(hi <= s * p.v && s * p.v - lo >= leg)) continue;
+      for (let b = a + 1; b < pts.length && pts[b].i - p.i <= maxGap; b++) {
+        const q = pts[b];
+        const top = Math.max(s * p.v, s * q.v);
+        let dip = Infinity, over = false;
+        for (let k = p.i + 1; k < q.i; k++) { dip = Math.min(dip, s * values[k]); if (s * values[k] > top) over = true; }
+        if (over || q.i - p.i < minGap || Math.abs(p.v - q.v) > tol) continue;
+        const under = Math.min(dip, s * q.v - turn);
+        for (let k = q.i + 1; k <= Math.min(values.length - 1, q.i + wait); k++) {
+          if (!finite(values[k]) || s * values[k] > top + 1) break;
+          if (s * values[k] < under) { found.push({ kind, i1: p.i, v1: p.v, i2: q.i, v2: q.v, neck: s * dip, confirmed: k }); break; }
+        }
+      }
+    }
+    // several pairs can turn on the same bar: the two highs closest in level stand for them
+    found.sort((x, y) => x.confirmed - y.confirmed || Math.abs(x.v1 - x.v2) - Math.abs(y.v1 - y.v2) || x.i1 - y.i1);
+    let last = -1;
+    for (const f of found) if (f.i1 > last) { out.push(f); last = f.confirmed; }
+  }
+  return out.sort((x, y) => x.confirmed - y.confirmed);
 }
 
 export const DIVERGENCE_NAMES = {
