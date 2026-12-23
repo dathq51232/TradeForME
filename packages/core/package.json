@@ -16,6 +16,7 @@
     "./rsi-tools": "./src/rsi-tools.js",
     "./rsi-break": "./src/rsi-break.js",
     "./trend": "./src/trend.js",
+    "./big-trend": "./src/big-trend.js",
     "./elliott": "./src/elliott.js",
     "./signal-test": "./src/signal-test.js",
     "./scalp": "./src/scalp.js",

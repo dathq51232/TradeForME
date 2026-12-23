@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { openDb, rpcAdapter } from "../../tests/pglite.mjs";
 import { route, type Db } from "./ea.ts";
-import { patternCron, patternEvents, readSignals, resolveOpen, justClosed, LOG_SYMBOLS, TFS, type Bar, type OpenSignal } from "./pattern-cron.ts";
+import { patternCron, patternEvents, readSignals, resolveOpen, justClosed, followTrend, LOG_SYMBOLS, TFS, type Bar, type OpenSignal } from "./pattern-cron.ts";
 import { candlestickPatterns } from "./vendor/patterns.js";
 import { structureRead } from "./vendor/structure.js";
 
@@ -54,9 +54,18 @@ const ALICE = "00000000-0000-0000-0000-00000000000a";
 const BOB = "00000000-0000-0000-0000-00000000000b";
 const telegram: { chat_id: string; text: string }[] = [];
 let klineCalls = 0;
+// the main trend the run reads on 4h, 1d and 1w: steady candles one way, ended before bar K closes
+const candleDir = (candlestickPatterns(bars.slice(0, K + 1)) as { i: number; bias: number; kind: string }[]).find((x) => x.i === K && x.bias !== 0 && !x.kind.endsWith("Marubozu"))!.bias;
+let trendDir: number | null = candleDir;
+const trending = (tf: string, dir: number) => {
+  const step = { "4h": 14400, "1d": 86400, "1w": 604800 }[tf]!, end = Math.floor(closeOfK / step) * step;
+  return Array.from({ length: 400 }, (_, i) => { const c = String(1000 + dir * i); return [(end - (400 - i) * step) * 1000, c, c, c, c, "1"]; });
+};
 let extra: unknown[][] = []; // candles added after the fixture's, for the runs that come later
 const fakeFetch = async (url: string, init?: RequestInit) => {
   if (url.includes("telegram")) { telegram.push(JSON.parse(String(init?.body))); return Response.json({ ok: true }); }
+  const big = /interval=(4h|1d|1w)&/.exec(url)?.[1];
+  if (big && trendDir != null) return Response.json(trending(big, trendDir));
   if (url.includes("/api/v3/klines")) { klineCalls++; return Response.json([...raw.slice(0, K + 2), ...extra]); }
   return new Response("not found", { status: 404 });
 };
@@ -107,6 +116,24 @@ test("right after a close: followers of that symbol and timeframe get the in-app
   await run(closeOfK + 90); // the next minute, same closed candle
   assert.equal((await notes(ALICE)).length, before, "each event goes to a user once");
   assert.equal(telegram.length, sent);
+});
+
+test("signals against the main trend, or without one, are not told; the log still takes them", async () => {
+  const count = async () => (await notes(ALICE)).length;
+  const logged = async () => Number(((await pg.query("select count(*) as n from public.signal_log")).rows[0] as { n: string }).n);
+  await pg.exec("delete from private.pattern_sent;");
+  const before = await count();
+  assert.ok(await logged() > 0);
+  trendDir = -candleDir;
+  const against = await run(closeOfK + 30);
+  const told = (await notes(ALICE)).slice(before);
+  assert.equal(told.some((n) => /: nến /.test(n.title)), false, JSON.stringify(told));
+  assert.ok(against.body.log.read > 0);
+  trendDir = candleDir;
+  // the rule itself: a side must match, no side yet needs only a trend, and no trend tells nothing
+  const e = (dir: 1 | -1 | 0) => ({ type: "candle" as const, symbol: "BTCUSD", tf: "15m", key: `${dir}`, title: "", body: "", dir });
+  assert.deepEqual(followTrend([e(1), e(-1), e(0)], 1).map((x) => x.dir), [1, 0]);
+  assert.deepEqual(followTrend([e(1), e(-1), e(0)], 0), []);
 });
 
 test("a kind of event the user switched off is not sent", async () => {

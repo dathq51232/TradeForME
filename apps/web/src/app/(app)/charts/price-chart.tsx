@@ -184,6 +184,8 @@ type Props = {
    * (the docked RSI chart); with `followRange` it follows the main chart, otherwise it scrolls on its own
    */
   paneMode?: "all" | "price" | "panes";
+  /** the main trend at a bar (big-trend.tsx): indicator signals against it are left out; unset = all are drawn */
+  gate?: (time: number) => number;
   /** the main chart writes its visible range here */
   publishRange?: RangeStore;
   /** a "panes" chart keeps the right edge and the candle spacing of this range (its own width shows more or fewer bars) */
@@ -220,7 +222,7 @@ export function PriceChart({ live: liveStore = NO_LIVE, liveKey = "", ...rest }:
 }
 
 function PriceChartView(props: Props) {
-  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0, paneMode = "all", publishRange, followRange, crosshair } = props;
+  const { bars, digits, barSeconds, chartType, scaleMode, style, indicators, hlines, shapes, hidden, selected, events, auto, tradeMarkers, tradeLines, tool, viewKey, ref, patternText = true, htf, panePct = 0, paneMode = "all", gate, publishRange, followRange, crosshair } = props;
   const panesOnly = paneMode === "panes";
   const paneFor = useRef("");
   const host = useRef<HTMLDivElement>(null);
@@ -258,8 +260,8 @@ function PriceChartView(props: Props) {
   const computed = useMemo(() => indicators.flatMap((ind) => {
     const def = BY_ID[ind.id];
     if (!def || !bars.length) return [];
-    try { return [{ ind, def, out: compute(ind.id, bars, ind.params) }]; } catch { return []; }
-  }), [bars, indicators]);
+    try { return [{ ind, def, out: compute(ind.id, bars, gate ? { ...ind.params, gate } : ind.params) }]; } catch { return []; }
+  }), [bars, indicators, gate]);
 
   useImperativeHandle(ref, () => ({
     screenshot: () => chart.current?.takeScreenshot(true, false) ?? null,

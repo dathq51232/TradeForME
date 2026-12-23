@@ -26,16 +26,17 @@ export const SCALP_STATUS = {
 export const SCALP_WARMUP = 200;
 /** Mode "early": the one target, in R. */
 export const EARLY_RR = 3.5;
-const DEFAULTS = { mode: "confirm", rsiLength: 14, left: 5, right: 3, minGap: 5, maxGap: 60, minDiff: 1, trend: "ema", main: null, expiry: 6, maxHold: 96, maxRiskAtr: 3, warmup: 0, forming: false };
+const DEFAULTS = { mode: "confirm", rsiLength: 14, left: 5, right: 3, minGap: 5, maxGap: 60, minDiff: 1, trend: "ema", main: null, gate: null, expiry: 6, maxHold: 96, maxRiskAtr: 3, warmup: 0, forming: false };
 
 /**
  * @param {object[]} bars
  * @param {{ mode?: "confirm"|"early", rsiLength?: number, left?: number, right?: number, minGap?: number, maxGap?: number, minDiff?: number,
- *   trend?: "ema"|"main"|"off", main?: (string|null)[], expiry?: number, maxHold?: number, maxRiskAtr?: number,
+ *   trend?: "ema"|"main"|"off", main?: (string|null)[], gate?: ((time: number) => number) | null, expiry?: number, maxHold?: number, maxRiskAtr?: number,
  *   warmup?: number, forming?: boolean }} [opts]
  *   mode: "confirm" waits for the pivot, "early" enters on the pivot candle itself (`right` then only confirms the first pivot);
  *   left/right: RSI pivot bars each side (a signal is known `right` bars after the divergence ends); trend "ema" keeps
  *   buys with EMA50 over EMA200 and sells under it, "main" uses `main` (the higher timeframe's trend per bar);
+ *   gate: the main trend (big-trend.js) at a bar, 1 / -1 / 0: only signals on its side are taken;
  *   expiry: bars a limit entry waits; maxHold: bars a trade may last; maxRiskAtr: wider stops are skipped (Infinity
  *   when position size follows the account: a wide stop is then taken with a smaller volume, see positionSize);
  *   warmup: no signal before this bar (SCALP_WARMUP); forming: the last bar has not closed, so it gives no signal
@@ -88,7 +89,7 @@ function earlyDivergences(bars, rsi, { left, right, minGap, maxGap, minDiff }) {
 }
 
 /** The hidden divergences of `bars` by the bar that confirms them, and `trade(d)`: the trade one gives, or null. */
-function reader(bars, { mode, rsiLength, left, right, minGap, maxGap, minDiff, trend, main, maxRiskAtr }) {
+function reader(bars, { mode, rsiLength, left, right, minGap, maxGap, minDiff, trend, main, gate, maxRiskAtr }) {
   const n = bars.length;
   if (n < 60) return null;
   const closes = bars.map((b) => b.close);
@@ -103,6 +104,7 @@ function reader(bars, { mode, rsiLength, left, right, minGap, maxGap, minDiff, t
     const s = d.confirmed, dir = d.kind === "hiddenBull" ? 1 : -1;
     const a = atr[s];
     if (s >= n || !finite(a) || a <= 0) return null;
+    if (gate && gate(bars[s].time) !== dir) return null;
     if (trend === "ema" && finite(e200[s]) && (dir > 0 ? !(e50[s] > e200[s]) : !(e50[s] < e200[s]))) return null;
     if (trend === "main" && main && main[s] !== (dir > 0 ? "up" : "down")) return null;
     // with or against the trend, read the same way the filter does ("main" when given, else EMA50 against EMA200),

@@ -16,6 +16,7 @@ const FILES = [
   ["packages/core/src/indicators.js", "indicators.js"],
   ["packages/core/src/patterns.js", "patterns.js"],
   ["packages/core/src/trend.js", "trend.js"],
+  ["packages/core/src/big-trend.js", "big-trend.js"],
   ["packages/core/src/phase.js", "phase.js"],
   ["packages/core/src/structure.js", "structure.js"],
   ["packages/core/src/elliott.js", "elliott.js"],
