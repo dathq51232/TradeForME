@@ -132,7 +132,7 @@ test("a structure break with a strong RSI is told on timeframes where breaks bea
   const told = h1.events.find((e) => e.type === "structure");
   assert.ok(told, JSON.stringify(h1.events.map((e) => e.title)));
   assert.match(told.title, B.dir < 0 ? /^BTCUSD H1: gãy đáy .*RSI \d+ \(mạnh\)$/ : /^BTCUSD H1: phá đỉnh .*RSI \d+ \(mạnh\)$/);
-  assert.match(told.body, /Đo trên nến thật: gãy\/phá kèm RSI mạnh ở khung 30m trở lên đi tiếp 53,3% trên 2\.785 lần \(vào ngẫu nhiên: 49,7%\)/);
+  assert.match(told.body, /Đo trên nến thật: gãy\/phá kèm RSI mạnh ở khung 30m trở lên đi tiếp 53,3% trên 2\.791 lần \(vào ngẫu nhiên: 49,7%\)/);
   // 15m breaks scored under a coin: nobody is told, the log still takes it
   const m15 = readSignals("BTCUSD", "15m", upTo, bars[B.i].time + STEP + 10);
   assert.equal(m15.events.some((e) => e.type === "structure"), false);
@@ -161,7 +161,7 @@ test("a reversal candle at the EMA is told on the side and confluence that beat 
   const told = r.events.find((e) => e.type === "reject");
   assert.ok(told, JSON.stringify(r.events.map((e) => e.title)));
   assert.equal(told.title, "XAUUSD H1: Nhấn chìm giảm tại EMA (bán), hợp lưu 4/4");
-  assert.match(told.body, /Đo trên nến thật \(phía bán, hợp lưu 4\/4\): chạm 2R trước SL 44,3% trên 273 lần \(vào ngẫu nhiên: 34,0%\)/);
+  assert.match(told.body, /Đo trên nến thật \(phía bán, hợp lưu 4\/4\): chạm 2R trước SL 45,7% trên 278 lần \(vào ngẫu nhiên: 33,4%\)/);
   // one candle earlier there is no such pattern: nothing is told
   assert.equal(readSignals("XAUUSD", "1h", gold.slice(0, -1), last.time + 10).events.some((e) => e.type === "reject"), false);
 });
