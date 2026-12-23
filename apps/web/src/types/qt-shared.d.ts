@@ -277,7 +277,8 @@ declare module "@qt/core/signal-test" {
     outcome: "hit" | "miss" | "open" | "expired"; at: number | null; resolvedTime: number | null;
   };
   export type KindSummary = { n: number; hit: number; miss: number; open: number; rate: number | null; base: number | null; edge: number | null; bars: number | null; avgR: number | null; totalR: number };
-  export type SignalTestResult = { signals: Signal[]; summary: Partial<Record<SignalKind, KindSummary>>; repaints: number; repaintPer100: number | null; steps: number };
+  export type SignalTestResult = { signals: Signal[]; summary: Partial<Record<SignalKind, KindSummary>>; repaints: number; repaintPer100: number | null; steps: number;
+    /** readings dropped by kind: price was already past one of their levels when they were first read */ settled: Partial<Record<SignalKind, number>> };
   export type SignalTestOptions = {
     detectors?: ("elliott" | "wedges" | "patterns" | "upthrust")[]; warmup?: number; every?: number; horizon?: number; window?: number;
     upthrust?: { period?: number; htfBars?: Bar[] };

@@ -63,17 +63,24 @@ test("conclusion: only live signals with a measured edge on their own timeframe 
   const down = conclusion([{ id: "structure", tf: "1h", dir: -1, text: "Gãy đáy 1H" }, { id: "structure", tf: "5m", dir: 1, text: "Phá đỉnh 5m" }]);
   assert.equal(down.state, "down");
   assert.deepEqual(down.counted.map((r) => r.text), ["Gãy đáy 1H"]);
-  assert.match(down.counted[0].stat, /^đúng 52,2% · đồng xu /);
+  assert.match(down.counted[0].stat, /^đúng 52,1% · đồng xu /);
   // a break with the RSI past 30 / 70 its way shows the figure measured for those
   const strong = conclusion([{ id: "structure", tf: "1h", dir: -1, text: "Gãy đáy 1H", strong: true }]);
   assert.equal(strong.counted[0].cell, SIGNAL_STATS.strong.strong);
   const mixed = conclusion([{ id: "structure", tf: "1h", dir: -1, text: "a" }, { id: "structure", tf: "4h", dir: 1, text: "b" }]);
   assert.equal(mixed.state, "mixed");
-  // the Elliott count repaints: its readings never count, whatever they scored
-  assert.equal(signalVerdict("waveC", "1h"), "edge");
-  const wave = conclusion([{ id: "waveC", tf: "1h", dir: 1, text: "C vượt A", repaints: true }]);
+  // a reading that repaints (the Elliott count) never counts, whatever it scored: tried on a cell that has an edge
+  const wave = conclusion([{ id: "structure", tf: "1h", dir: 1, text: "vẽ lại", repaints: true }]);
   assert.equal(wave.state, "none");
   assert.equal(wave.ignored[0].verdict, "edge");
+});
+
+test("wave C is measured before it passes A, not after", () => {
+  // read off a C already labelled (so already past A) it scored 93-96% against a coin's 87% on every timeframe
+  for (const tf of STAT_TFS) {
+    const c = signalStat("waveC", tf);
+    if (c.n >= MIN_SAMPLE) assert.ok(c.rate < 0.85 && signalVerdict("waveC", tf) !== "edge", `${tf} ${c.rate}`);
+  }
 });
 
 test("a reversal candle at the EMA: the side and confluence that held up speak first", () => {
@@ -137,7 +144,8 @@ test("a lone edge counts for nothing: not in the conclusion, not for its layer, 
   assert.equal(layerVerdict("wedges", "5m"), "coin");
   // one of a layer's signals with an edge that holds is enough, whatever the others are
   assert.equal(signalVerdict("wave4", "30m"), "alone");
-  assert.equal(layerVerdict("elliott", "30m"), "edge");
+  assert.equal(layerVerdict("elliott", "30m"), "alone", "no Elliott reading has an edge that holds");
+  assert.equal(layerVerdict("structure", "30m"), "edge");
   // a reversal candle judged by its timeframe: the sell side's 1m edge stands alone, so it is no ground for an alert
   const sell = rejectStat("upthrust", "1m", 1);
   assert.equal(sell.by, "tf");

@@ -158,14 +158,14 @@ export function structureLive(summary, price) {
  * break from a false one. 1D has few breaks (two markets with a long enough history): read it loosely.
  */
 export const STRUCTURE_STATS = {
-  measured: "2026-12-21", candles: 983169, breaks: 45067, coin: 0.498,
+  measured: "2026-12-23", candles: 984573, breaks: 45140, coin: 0.498,
   byTf: {
-    "1m": { follow: 0.486, n: 10957 }, "5m": { follow: 0.484, n: 11327 }, "15m": { follow: 0.481, n: 9188 },
-    "30m": { follow: 0.513, n: 6447 }, "1h": { follow: 0.522, n: 4945 }, "4h": { follow: 0.524, n: 1708 },
+    "1m": { follow: 0.489, n: 10963 }, "5m": { follow: 0.484, n: 11328 }, "15m": { follow: 0.481, n: 9223 },
+    "30m": { follow: 0.512, n: 6465 }, "1h": { follow: 0.521, n: 4953 }, "4h": { follow: 0.524, n: 1711 },
     "1D": { follow: 0.605, n: 210, few: true },
   },
-  strong: { follow: 0.533, next: 0.522, n: 2785 },
-  plain: { follow: 0.515, next: 0.486, n: 10525 },
+  strong: { follow: 0.533, next: 0.521, n: 2791 },
+  plain: { follow: 0.515, next: 0.486, n: 10548 },
 };
 /** A break on this timeframe followed through measurably more often than a coin. */
 export const structureReliable = (tf) => {

@@ -10,7 +10,7 @@
 //   wave4    (1)-(4) counted: wave 5 comes             hit = beyond the end of 3    fail = into wave 1's territory
 //   top      (5) done, price closed beyond the 2-4 line: a correction comes
 //                                                      hit = 38.2% retrace of 0-5  fail = beyond the end of 5
-//   waveC    B done (C under way): C goes past A       hit = beyond the end of A    fail = B beyond 138.2% of A
+//   waveC    B done, price not past A yet: C comes     hit = beyond the end of A    fail = B beyond 138.2% of A
 //   resume   A-B-C done: the trend resumes             hit = beyond the end of B    fail = beyond the end of C
 // (topAfter24: false / cAfterB: false test the early calls instead: at the wave-5 pivot, while B still runs. On
 // 15 000 bars of gold, oil, silver, BTC and ETH those early calls did no better than a coin; see summarize's edge.)
@@ -18,6 +18,9 @@
 // fail = back beyond the breakout bar's opposite extreme.
 // Reversal candles at the EMA (maRejections: engulfing / evening-morning star): hit = its 2R target, fail = its stop. Each carries
 // its confluence checklist (trend, hiddenDiv, ema200, volume) so results can be filtered by any combination later.
+// A prediction already settled when it is first read is not one. The count labels a C only once it is beyond A, so
+// reading "C goes past A" off a labelled C predicted what had already happened; it is read at the end of B instead.
+// signalTest also drops any reading whose close is already past either level (counted in `settled`).
 // Also: how often the Elliott count repaints (a wave point already confirmed moves or disappears later).
 // Every signal also has `r`: what it pays in units of its risk (|hit - close| / |fail - close| on a hit, -1 on a miss).
 // Pure functions over bars { time, open, high, low, close }.
@@ -37,7 +40,10 @@ export function resolve(bars, from, { dir, hit, fail }, horizon = 200) {
   return { outcome: end - from >= horizon ? "expired" : "open", at: null };
 }
 
-/** The Elliott predictions in one count (see the table above), each with a key that stays the same while it holds. */
+/**
+ * The Elliott predictions in one count (see the table above), each with a key that stays the same while it holds.
+ * One that has already come true in the count's own points is left out: nothing is left to predict.
+ */
 export function elliottPredictions(count, { topNeedsDivergence = false, topAfter24 = true, cAfterB = true } = {}) {
   if (!count) return [];
   const pts = count.points;
@@ -52,9 +58,12 @@ export function elliottPredictions(count, { topNeedsDivergence = false, topAfter
   }
   if ((count.stage === "w5" || count.stage === "A") && firm(i5) && (!topNeedsDivergence || count.divergence) && (!topAfter24 || count.endConfirmed)) {
     const span = pts[i5].price - pts[0].price;
-    out.push({ kind: "top", key: `top:${key(i5 + 1)}`, dir: -dir, hit: pts[i5].price - 0.382 * span, fail: pts[i5].price, label: "Sóng 5 xong → điều chỉnh" });
+    const hit = pts[i5].price - 0.382 * span;
+    const done = iA >= 0 && (pts[iA].price - hit) * dir <= 0;
+    if (!done) out.push({ kind: "top", key: `top:${key(i5 + 1)}`, dir: -dir, hit, fail: pts[i5].price, label: "Sóng 5 xong → điều chỉnh" });
   }
-  if ((cAfterB ? count.stage === "C" && pts[iC].provisional && firm(iB) : count.stage === "B") && firm(iA)) {
+  // C itself is labelled only once it is beyond A, when there is nothing left to predict
+  if (count.stage === "B" && (!cAfterB || firm(iB)) && firm(iA)) {
     // the wave before A ends where A starts: (5), or the top of a correction counted on its own
     const startA = pts[iA - 1];
     const d = pts[iA].price < startA.price ? -1 : 1;
@@ -98,15 +107,17 @@ export const CONFLUENCE_IDS = ["trend", "hiddenDiv", "ema200", "volume"];
  * @param {{ period?: number, htfBars?: object[] }} [o.upthrust] EMA period (200) and the main-trend timeframe's bars
  * @param {(done: number) => void} [o.onProgress]
  * @returns {{ signals: object[], summary: Record<string, {n:number, hit:number, miss:number, open:number, rate:number|null, bars:number|null}>,
- *   repaints: number, repaintPer100: number|null, steps: number }}
+ *   repaints: number, repaintPer100: number|null, steps: number, settled: Record<string, number> }}
+ *   settled: readings dropped by kind, because price was already past one of their levels
  */
 export function signalTest(bars, { detectors = ["elliott", "wedges", "patterns"], warmup = 150, every = 1, horizon = 200, elliott = {}, predict = {}, window = 1500, upthrust = {}, onProgress } = {}) {
   const seen = new Set();
-  const signals = [];
+  const signals = [], settled = {};
   let prevFirm = null, repaints = 0, steps = 0, countedSteps = 0;
   const add = (t, p) => {
     if (seen.has(p.key)) return;
     seen.add(p.key);
+    if ((p.hit - bars[t].close) * p.dir <= 0 || (bars[t].close - p.fail) * p.dir <= 0) { settled[p.kind] = (settled[p.kind] ?? 0) + 1; return; }
     const r = resolve(bars, t + 1, p, horizon);
     // what a coin would score: a random walk from the close reaches the nearer level first, in proportion
     const c = bars[t].close, dh = Math.abs(p.hit - c), df = Math.abs(p.fail - c);
@@ -159,7 +170,7 @@ export function signalTest(bars, { detectors = ["elliott", "wedges", "patterns"]
     }
     onProgress?.(t);
   }
-  return { signals, summary: summarize(signals), repaints, repaintPer100: countedSteps ? (100 * repaints) / countedSteps : null, steps };
+  return { signals, summary: summarize(signals), repaints, repaintPer100: countedSteps ? (100 * repaints) / countedSteps : null, steps, settled };
 }
 
 /**

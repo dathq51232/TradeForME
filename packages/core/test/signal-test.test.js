@@ -45,8 +45,8 @@ test("the top is called only after a close beyond the 2-4 line", () => {
   assert.match(early.text, /chưa phá đường 2-4/);
   assert.deepEqual(elliottPredictions(early).filter((p) => p.kind === "top"), []);
   assert.equal(elliottPredictions(early, { topAfter24: false }).filter((p) => p.kind === "top").length, 1);
-  // further down it closes below the line: confirmed
-  const late = elliottWaves(path([100, 120, 108, 150, 138, 160, 136], [10, 10, 10, 60, 8, 14]));
+  // further down it closes below the line, short of the 38.2% it predicts: confirmed
+  const late = elliottWaves(path([100, 120, 108, 150, 138, 160, 140], [10, 10, 10, 60, 8, 14]));
   assert.equal(late.endConfirmed, true);
   const top = elliottPredictions(late).find((p) => p.kind === "top");
   assert.ok(top);
@@ -54,6 +54,42 @@ test("the top is called only after a close beyond the 2-4 line", () => {
   assert.equal(Math.round(top.fail), 160);
   const span = top.fail - late.points[0].price;
   assert.ok(Math.abs(top.hit - (top.fail - 0.382 * span)) < 1e-9);
+});
+
+/** A bare count as elliottWaves returns it: prices from the start of wave 1 on, the last point provisional or not. */
+function count(stage, prices, { live = false, ...x } = {}) {
+  const L = ["", "(1)", "(2)", "(3)", "(4)", "(5)", "A", "B", "C"];
+  return { dir: 1, stage, endConfirmed: true, points: prices.map((price, k) => ({ i: k * 10, time: k * 36000, price, label: L[k], provisional: live && k === prices.length - 1 })), ...x };
+}
+
+test("wave C is predicted at the end of B, never once C has gone past A", () => {
+  const five = [100, 120, 108, 150, 138, 160];
+  const kinds = (c, o) => elliottPredictions(c, o).map((p) => p.kind);
+  const [c] = elliottPredictions(count("B", [...five, 140, 152]));
+  assert.equal(c.kind, "waveC");
+  assert.equal(c.dir, -1);
+  assert.equal(c.hit, 140);
+  assert.ok(c.fail > 152);
+  assert.deepEqual(kinds(count("B", [...five, 140, 152], { live: true })), [], "B still running");
+  assert.deepEqual(kinds(count("B", [...five, 140, 152], { live: true }), { cAfterB: false }), ["waveC"]);
+  assert.deepEqual(kinds(count("C", [...five, 140, 152, 137], { live: true })), [], "C already beyond A");
+});
+
+test("the correction after wave 5 is not predicted once wave A has made it", () => {
+  const five = [100, 120, 108, 150, 138, 160];   // 38.2% of 100-160 is 137.08
+  assert.deepEqual(elliottPredictions(count("A", [...five, 142], { live: true })).map((p) => p.kind), ["top"]);
+  assert.deepEqual(elliottPredictions(count("A", [...five, 136], { live: true })), []);
+});
+
+test("signalTest scores no reading whose level is already behind the price", () => {
+  const bars = path([100, 120, 108, 150, 138, 165, 140, 155, 128, 150, 140, 175, 160, 190, 150, 172, 120, 150, 110], 12);
+  const r = signalTest(bars, { detectors: ["elliott"], warmup: 40, horizon: 50 });
+  assert.ok(r.signals.length > 0);
+  for (const s of r.signals) {
+    assert.ok((s.hit - s.close) * s.dir > 0, `${s.kind} at ${s.i}: already past its hit level`);
+    assert.ok((s.close - s.fail) * s.dir > 0, `${s.kind} at ${s.i}: already past its fail level`);
+  }
+  assert.equal(typeof r.settled, "object");
 });
 
 test("no look-ahead: a prediction made at bar t is the same whatever comes after t", () => {
