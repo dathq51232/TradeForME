@@ -19,7 +19,7 @@ declare module "@qt/shared/member-code" {
 declare module "@qt/shared/market" {
   export type SymbolInfo = {
     name: string; group: string; digits: number;
-    yahoo?: string; proxy?: string; broker?: boolean; binance?: string; coinbase?: string; futures?: string;
+    yahoo?: string; proxy?: string; broker?: boolean; binance?: string; coinbase?: string; futures?: string; futuresDaily?: boolean;
   };
   export const SYMBOLS: Record<string, SymbolInfo>;
   export const DEFAULT_WATCHLIST: string[];
@@ -41,6 +41,12 @@ declare module "@qt/shared/market" {
   export function spotUsdFactor(mark: unknown, index: unknown, usdcUsdt: unknown): number | null;
   export function scaleBars<B extends Bar>(bars: B[], f: number | null | undefined): B[];
   export function fetchSpotUsdFactor(fetchFn: (url: string) => Promise<{ ok: boolean; json(): Promise<unknown> }>, ticker: string): Promise<number | null>;
+  export function toSpotUsd(bars: Bar[], index: Bar[], usd: Bar[], smooth?: number): { bars: Bar[]; factor: number | null };
+  export function fetchFuturesUsd(getJson: (url: string) => Promise<unknown>, ticker: string, tf: string, limit: number, end?: number): Promise<{ bars: Bar[]; factor: number | null }>;
+  export const MT5_FRESH_SECONDS: number;
+  export function mt5Correction(mt5: Bar[], spot: Bar[], now: number): number | null;
+  export function isWeekend(time: number): boolean;
+  export function joinDaily(older: Bar[], recent: Bar[]): Bar[];
   export const BINANCE_SPOT_HOST: string;
   export const BINANCE_SPOT_STREAM: string;
   export const BINANCE_FUTURES_HOST: string;

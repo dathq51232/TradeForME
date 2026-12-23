@@ -3,43 +3,54 @@
 // and the side chart. Also the higher-timeframe candles drawn behind a lower-timeframe chart.
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
-  SYMBOLS, TIMEFRAMES, binanceInterval, tfSeconds, parseBinance, usesFutures, scaleBars, fetchSpotUsdFactor,
-  BINANCE_SPOT_HOST, BINANCE_SPOT_STREAM, BINANCE_FUTURES_HOST, BINANCE_FUTURES_STREAM,
+  SYMBOLS, TIMEFRAMES, binanceInterval, tfSeconds, parseBinance, usesFutures, scaleBars, fetchFuturesUsd, joinDaily, isWeekend,
+  BINANCE_SPOT_HOST, BINANCE_SPOT_STREAM, BINANCE_FUTURES_STREAM,
 } from "@qt/shared/market";
-import { bucketStart } from "@qt/core/series";
+import { bucketStart, resample } from "@qt/core/series";
 import { createLiveBar, withLive } from "./live-bar";
+import { loadMt5, useMt5 } from "./mt5-price";
 import type { Bar } from "./price-chart";
 import type { HtfDraw } from "./chart-overlay";
 
-export type BarsResponse = { bars: Bar[]; source: string; realtime: boolean; factor?: number; note?: string; error?: string };
+export type BarsResponse = { bars: Bar[]; source: string; realtime: boolean; factor?: number; /** the MT5 multiplier in `bars` and `factor` (mt5-price.ts) */ mt5?: number; note?: string; error?: string };
 
-/** Perpetual klines straight from Binance in the browser (CORS open): used when the server could not reach fapi
- * (it answers 451 from US cloud regions) and only had Yahoo's delayed prices. */
-async function fetchFuturesBars(ticker: string, tf: string, limit: number): Promise<BarsResponse | null> {
-  try {
-    const r = await fetch(`${BINANCE_FUTURES_HOST}/fapi/v1/klines?symbol=${ticker}&interval=${binanceInterval(tf)}&limit=${Math.min(limit, 1500)}`);
-    if (!r.ok) return null;
-    const [bars, factor] = await Promise.all([parseBinance(await r.json()), fetchSpotUsdFactor(fetch, ticker)]);
-    return bars.length ? {
-      bars: scaleBars(bars, factor), source: `Binance Futures ${ticker}`, realtime: true, factor: factor ?? 1,
-      note: factor
-        ? `${ticker} quy đổi về USD giao ngay (bỏ chênh hợp đồng vĩnh cửu và tỷ giá USDT): còn lệch broker khoảng spread.`
-        : `${ticker}: giá USDT của hợp đồng vĩnh cửu, chưa quy đổi được về USD: có thể lệch broker vài giá.`,
-    } : null;
-  } catch { return null; }
-}
-export async function fetchBars(symbol: string, tf: string, limit: number): Promise<BarsResponse> {
-  let res: BarsResponse;
+const getJson = async (url: string) => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${new URL(url).host} ${r.status}`);
+  return r.json();
+};
+async function fetchApi(symbol: string, tf: string, limit: number): Promise<BarsResponse> {
   try {
     const r = await fetch(`/api/bars?symbol=${symbol}&tf=${tf}&limit=${limit}`);
     const j: BarsResponse = await r.json();
-    res = r.ok ? j : { bars: [], source: "", realtime: false, error: j.error ?? `HTTP ${r.status}` };
+    return r.ok ? j : { bars: [], source: "", realtime: false, error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
-    res = { bars: [], source: "", realtime: false, error: (e as Error).message };
+    return { bars: [], source: "", realtime: false, error: (e as Error).message };
   }
+}
+const isDaily = (tf: string) => tfSeconds(tf) >= 86400;
+/** Perpetual candles straight from Binance in the browser (CORS open): used when the server could not reach fapi
+ * (it answers 451 from US cloud regions) and only had Yahoo's delayed prices (`res`). */
+async function fetchFuturesBars(symbol: string, tf: string, limit: number, res: BarsResponse): Promise<BarsResponse | null> {
+  const ticker = SYMBOLS[symbol].futures!;
+  try {
+    const daily = isDaily(tf);
+    const [got, older] = await Promise.all([
+      fetchFuturesUsd(getJson, ticker, daily ? "1D" : tf, daily ? 1500 : limit),
+      !daily ? null : tf === "1D" ? res : fetchApi(symbol, "1D", 1500),
+    ]);
+    const days = older ? joinDaily(older.bars, got.bars) : got.bars;
+    const bars = (daily && tf !== "1D" ? resample(days, tf) : days).slice(-limit);
+    return bars.length ? { bars, source: `Binance Futures ${ticker}`, realtime: true, factor: got.factor ?? 1 } : null;
+  } catch { return null; }
+}
+/** Bars from the server or, for a perpetual it cannot reach, from Binance here; at the MT5 broker's price while it is known. */
+export async function fetchBars(symbol: string, tf: string, limit: number): Promise<BarsResponse> {
   const info = SYMBOLS[symbol];
-  if (!res.realtime && info?.futures && usesFutures(info, tf)) return (await fetchFuturesBars(info.futures, tf, limit)) ?? res;
-  return res;
+  const [api, mt5] = await Promise.all([fetchApi(symbol, tf, limit), loadMt5(symbol)]);
+  const res = !api.realtime && info?.futures && usesFutures(info, tf) ? (await fetchFuturesBars(symbol, tf, limit, api)) ?? api : api;
+  if (!res.source.startsWith("Binance Futures") || res.error) return res;
+  return mt5.k ? { ...res, bars: scaleBars(res.bars, mt5.k), factor: (res.factor ?? 1) * mt5.k, mt5: mt5.k } : res;
 }
 /** Websocket for the live candle: Binance spot or futures, whichever the bars came from; null = poll the API. */
 function streamUrl(source: string | undefined, tf: string) {
@@ -54,8 +65,9 @@ function streamUrl(source: string | undefined, tf: string) {
  */
 /**
  * Up to `total` bars, paging back from now (oldest first), for the backtest. Binance sources page straight from the
- * browser (CORS open, and the server may be refused with 451): spot 1000 bars a request, perpetual 1500, the
- * perpetual scaled to spot USD with the first page's factor. Other sources page through `/api/bars?end=`. Stops early
+ * browser (CORS open, and the server may be refused with 451): spot 1000 bars a request, perpetual 1500, converted
+ * like the first page. Other sources, and days and weeks (the perpetual is younger than those charts), page through
+ * `/api/bars?end=`. Stops early
  * when nothing older comes back. `onProgress(got)` after each page; source and notes are the first page's.
  */
 export async function fetchHistory(symbol: string, tf: string, total: number, onProgress?: (got: number) => void): Promise<BarsResponse> {
@@ -66,17 +78,14 @@ export async function fetchHistory(symbol: string, tf: string, total: number, on
   const m = /^Binance (Futures )?([A-Z0-9]+)$/.exec(first.source);
   const older = async (n: number): Promise<Bar[]> => {
     const end = bars[0].time;
-    if (m) {
-      const fut = !!m[1];
-      const host = fut ? `${BINANCE_FUTURES_HOST}/fapi/v1/klines` : `${BINANCE_SPOT_HOST}/api/v3/klines`;
-      const r = await fetch(`${host}?symbol=${m[2]}&interval=${binanceInterval(tf)}&limit=${Math.min(n, fut ? 1500 : 1000)}&endTime=${end * 1000 - 1}`);
-      if (!r.ok) return [];
-      const got = parseBinance(await r.json());
-      return fut && first.factor ? scaleBars(got, first.factor) : got;
+    if (m?.[1] && !isDaily(tf)) return scaleBars((await fetchFuturesUsd(getJson, m[2], tf, n, end)).bars, first.mt5);
+    if (m && !m[1]) {
+      const r = await fetch(`${BINANCE_SPOT_HOST}/api/v3/klines?symbol=${m[2]}&interval=${binanceInterval(tf)}&limit=${Math.min(n, 1000)}&endTime=${end * 1000 - 1}`);
+      return r.ok ? parseBinance(await r.json()) : [];
     }
     const r = await fetch(`/api/bars?symbol=${encodeURIComponent(symbol)}&tf=${tf}&limit=${Math.min(n, 1500)}&end=${end}`);
     const j = (await r.json().catch(() => ({}))) as Partial<BarsResponse>;
-    return r.ok ? j.bars ?? [] : [];
+    return r.ok ? scaleBars(j.bars ?? [], first.mt5) : [];
   };
   while (bars.length < total) {
     const page = (await older(total - bars.length).catch(() => [] as Bar[])).filter((b) => b.time < bars[0].time);
@@ -142,6 +151,12 @@ export function useBarsFeed(symbol: string, tf: string, usdFactors: RefObject<Re
   const dataRef = useRef(data);
   useEffect(() => { dataRef.current = data; }, [data]);
 
+  // MT5 came, went or moved against Binance by more than a hundredth of a percent: candles loaded before are off by that
+  const mt5 = useMt5(symbol).k ?? 1;
+  const loadedMt5 = data?.source.startsWith("Binance Futures") && loadedKey === key ? data.mt5 ?? 1 : null;
+  const moved = loadedMt5 != null && Math.abs(mt5 / loadedMt5 - 1) > 1e-4;
+  useEffect(() => (moved ? load(true) : undefined), [moved, load]);
+
   // Binance spot (crypto) and futures (gold, silver, oil intraday): kline stream in the browser, no server cost.
   // Others (broker bars, Yahoo): poll the cached API; broker bars arrive every minute, so a little faster.
   const stream = streamUrl(data?.source, tf);
@@ -161,6 +176,8 @@ export function useBarsFeed(symbol: string, tf: string, usdFactors: RefObject<Re
     const close = liveSocket(stream, (msg) => {
       const k = (msg as { k?: { t: number; o: string; h: string; l: string; c: string; v: string } }).k;
       if (!k) return;
+      // no daily candle on a weekend, as on MT5 (joinDaily)
+      if (streamFut && step === 86400 && isWeekend(k.t / 1000)) return;
       const f = (streamFut && usdFactors.current[streamFut]) || streamFactor || 1;
       if (pending && pending.time < k.t / 1000) ended = pending;
       pending = { time: k.t / 1000, open: +k.o * f, high: +k.h * f, low: +k.l * f, close: +k.c * f, volume: +k.v };

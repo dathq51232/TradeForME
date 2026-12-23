@@ -15,6 +15,7 @@ import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief, TREND_MARKETS, TrendChip, useTrendBoard } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
 import { StructureBoard, useStructureRead } from "./structure-board";
+import { followMt5, mt5Factor, useMt5 } from "./mt5-price";
 import { structureRead } from "@qt/core/structure";
 import { elliottPredictions } from "@qt/core/signal-test";
 import { ALONE_NOTE, rejectStat, type Verdict } from "@qt/core/signal-stats";
@@ -609,9 +610,9 @@ function liveSpotUsdFactors(tickers: string[], out: Record<string, number>) {
   const update = (t: string) => {
     const m = mark[t];
     const f = m && usd ? spotUsdFactor(m.p, m.i, usd) : null;
-    if (f) out[t] = f;
+    if (f) out[t] = f * mt5Factor(t);
   };
-  tickers.forEach((t) => fetchSpotUsdFactor(fetch, t).then((f) => { if (f && !mark[t]) out[t] = f; }));
+  tickers.forEach((t) => fetchSpotUsdFactor(fetch, t).then((f) => { if (f && !mark[t]) out[t] = f * mt5Factor(t); }));
   const closers = tickers.map((t) => liveSocket(`${BINANCE_FUTURES_STREAM}${t.toLowerCase()}@markPrice@1s`, (msg) => {
     const m = msg as { p?: string; i?: string };
     if (Number(m.p) > 0 && Number(m.i) > 0) { mark[t] = { p: +m.p!, i: +m.i! }; update(t); }
@@ -916,6 +917,9 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const usdFactors = useRef<Record<string, number>>({});
   const futTickers = [...new Set([...watchlist, symbol, ...(split ? [split.symbol] : [])].filter((s) => SYMBOLS[s]?.futures && !SYMBOLS[s]?.binance).map((s) => SYMBOLS[s].futures!))].sort().join(",");
   useEffect(() => liveSpotUsdFactors(futTickers ? futTickers.split(",") : [], usdFactors.current), [futTickers]);
+  // ...and set to the MT5 broker's own quote while the master EA sends prices
+  useEffect(() => followMt5(futTickers ? Object.keys(SYMBOLS).filter((s) => futTickers.split(",").includes(SYMBOLS[s].futures ?? "")) : []), [futTickers]);
+  const mt5 = useMt5(symbol);
   const { data, loading, updatedAt, live, stream, streamKey, step, tfInfo, key } = useBarsFeed(symbol, tf, usdFactors);
   const htf = useHtf(symbol, tf, view);
   // main trend for Upthrust / Spring and the confluence checklist: the next timeframe at least 4× larger
@@ -2158,7 +2162,11 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
           {overlays.trades && copyTrade && (trades.trades.length > 0 || trades.positions.length > 0) && (
             <span>Lệnh copy 14 ngày: {trades.trades.filter((t) => t.kind === "open").length} lệnh mở · {trades.positions.length} vị thế đang mở</span>
           )}
-          {copyTrade && info.broker && !data?.source.startsWith("Giá broker") && <span>Khi EA master gửi nến M1, biểu đồ chuyển sang giá broker (khớp giá MT5 nhất).</span>}
+          {data?.source.startsWith("Binance Futures") && (mt5.k
+            ? <span className="text-up" title="Giá Binance nhân với tỉ lệ đo trên các phút gần nhất mà cả hai bên cùng có. Tính lại mỗi phút.">Khớp giá MT5 (chênh {fmt((mt5.k - 1) * (data.bars[data.bars.length - 1]?.close ?? 0), info.digits)})</span>
+            : <span title={copyTrade ? "Bật EA master trên MT5 để biểu đồ bám theo giá sàn của bạn." : undefined}>
+                Quy đổi về USD giao ngay{copyTrade && (mt5.last ? ` · MT5 ngừng gửi giá từ ${new Date(mt5.last * 1000).toLocaleString("vi-VN", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : " · MT5 chưa gửi giá")}
+              </span>)}
           {info.futures && !data?.realtime && !usesFutures(info, tf) && <span>Khung H4 trở xuống có giá realtime (Binance Futures {info.futures}).</span>}
           {/* the chart library's licence asks for its notice and a link on the page when the logo is off the chart */}
           <a href="https://www.tradingview.com/" target="_blank" rel="noopener noreferrer" className="ml-auto text-muted/70 hover:text-foreground">
