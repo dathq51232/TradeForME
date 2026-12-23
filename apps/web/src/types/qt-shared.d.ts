@@ -231,6 +231,23 @@ declare module "@qt/core/indicators" {
   export function rsiOf(src: number[], n?: number): number[];
 }
 
+declare module "@qt/core/rsi-break" {
+  /** r: result in units of risk before costs (an open trade: at the last close). end: the bar it ended on, or the last one */
+  export type RsiBreakSignal = {
+    i: number; time: number; dir: 1 | -1; touches: number; entry: number; stop: number; target: number;
+    status: "open" | "tp" | "sl" | "time"; r: number; end: number; endTime: number;
+  };
+  export const RSI_BREAK_RULE: { rsiLength: number; emaLength: number; atrLength: number; slAtr: number; tpR: number; warmup: number; horizon: number };
+  export const RSI_BREAK_TFS: string[];
+  /** Per trade in R, after spread and fees: written by scripts/rsi-break-study.mjs. */
+  export const RSI_BREAK_STATS: {
+    measured: string; from: string;
+    byTf: Record<string, { n: number; r: number; t: number; win: number; before: number; after: number; drop: number; markets: Record<string, { n: number; r: number }> }>;
+  };
+  /** `bars` closed only */
+  export function rsiBreakSignals(bars: Bar[], opts?: Partial<typeof RSI_BREAK_RULE>): RsiBreakSignal[];
+}
+
 declare module "@qt/core/scalp" {
   type Bar = { time: number; open: number; high: number; low: number; close: number; volume?: number };
   export type ScalpStatus = "pending" | "open" | "tp1" | "tp2" | "tp3" | /** the one target of an early entry */ "tp" | "sl" | "cancelled" | "timeout" | "lost";
