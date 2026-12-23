@@ -38,7 +38,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.1.0
       - name: Start a local Postgres and apply every migration + seed
         run: supabase db start
       - name: Lint SQL (plpgsql_check)
