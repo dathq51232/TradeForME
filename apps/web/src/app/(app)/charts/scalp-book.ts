@@ -3,7 +3,7 @@
 // browser so a reload, another timeframe or a new USD rate does not work them out again with other prices.
 // One localStorage entry per symbol, timeframe, price source and scalp setting: another setting is another strategy.
 import { useEffect, useMemo } from "react";
-import { scalpBook, type ScalpBook, type ScalpTrade } from "@qt/core/scalp";
+import { scalpBook, type ScalpBook, type ScalpMode, type ScalpTrade } from "@qt/core/scalp";
 import type { Bar } from "./price-chart";
 
 const PREFIX = "qt-scalp:";
@@ -19,7 +19,7 @@ function parse(raw: string | null): ScalpBook | null {
   try {
     const j = JSON.parse(raw) as { v?: number; seen?: number; trades?: ScalpTrade[] };
     if (j.v !== VERSION || !Number.isFinite(j.seen) || !Array.isArray(j.trades)) return null;
-    const ok = j.trades.every((t) => t && Number.isFinite(t.time) && Number.isFinite(t.entry) && Number.isFinite(t.sl) && t.tps?.length === 3 && t.walk && Array.isArray(t.reasons));
+    const ok = j.trades.every((t) => t && Number.isFinite(t.time) && Number.isFinite(t.entry) && Number.isFinite(t.sl) && (t.tps?.length === 3 || (t.early && t.tps?.length === 1)) && t.walk && Array.isArray(t.reasons));
     return ok ? { seen: j.seen!, trades: j.trades } : null;
   } catch { return null; }
 }
@@ -58,12 +58,12 @@ const NONE: ScalpTrade[] = [];
  * timeframe the trend filter reads) are not the ones of `bookKey` yet: nothing is read or written then, so a trade is
  * never fixed on another symbol's candles.
  */
-export function useScalpBook({ bookKey, bars, ready, right, trend, main, maxRiskAtr }: {
-  bookKey: string; bars: Bar[]; ready: boolean; right: number; trend: "ema" | "main" | "off"; main: (string | null)[] | undefined; maxRiskAtr: number;
+export function useScalpBook({ bookKey, bars, ready, mode, right, trend, main, maxRiskAtr }: {
+  bookKey: string; bars: Bar[]; ready: boolean; mode: ScalpMode; right: number; trend: "ema" | "main" | "off"; main: (string | null)[] | undefined; maxRiskAtr: number;
 }): ScalpTrade[] {
   const out = useMemo(
-    () => (ready && bars.length ? { key: bookKey, ...scalpBook(bars, read(bookKey), { right, trend, main, maxRiskAtr }) } : null),
-    [bookKey, bars, ready, right, trend, main, maxRiskAtr],
+    () => (ready && bars.length ? { key: bookKey, ...scalpBook(bars, read(bookKey), { mode, right, trend, main, maxRiskAtr }) } : null),
+    [bookKey, bars, ready, mode, right, trend, main, maxRiskAtr],
   );
   useEffect(() => { if (out) save(out.key, out.book); }, [out]);
   return out?.trades ?? NONE;

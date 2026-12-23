@@ -233,8 +233,12 @@ declare module "@qt/core/indicators" {
 
 declare module "@qt/core/scalp" {
   type Bar = { time: number; open: number; high: number; low: number; close: number; volume?: number };
-  export type ScalpStatus = "pending" | "open" | "tp1" | "tp2" | "tp3" | "sl" | "cancelled" | "timeout" | "lost";
+  export type ScalpStatus = "pending" | "open" | "tp1" | "tp2" | "tp3" | /** the one target of an early entry */ "tp" | "sl" | "cancelled" | "timeout" | "lost";
+  /** "confirm": enter once the RSI pivot is confirmed; "early": at the close of the pivot candle, unconfirmed. */
+  export type ScalpMode = "confirm" | "early";
+  export const EARLY_RR: number;
   export type ScalpTrade = {
+    /** taken by mode "early" */ early?: true;
     dir: 1 | -1; name: string; i1: number; i2: number; p1: number; p2: number; r1: number; r2: number; divTime: number;
     /** the divergence's first pivot; with / against the trend at the signal and why */ time1: number; trend: "with" | "against" | "flat"; trendNote: string;
     i: number; time: number; entryType: "market" | "limit"; entry: number; sl: number; tps: number[]; tpSource: ("level" | "swing" | "R")[];
@@ -249,12 +253,13 @@ declare module "@qt/core/scalp" {
   export const SCALP_NAMES: { buy: string; sell: string };
   export const SCALP_STATUS: Record<ScalpStatus, string>;
   export function hiddenDivScalp(bars: Bar[], opts?: {
+    mode?: ScalpMode;
     rsiLength?: number; left?: number; right?: number; minGap?: number; maxGap?: number; minDiff?: number;
     trend?: "ema" | "main" | "off"; main?: (string | null)[]; expiry?: number; maxHold?: number; maxRiskAtr?: number;
     warmup?: number; forming?: boolean;
   }): ScalpTrade[];
   export function scalpBook(bars: Bar[], prev: ScalpBook | null, opts?: {
-    right?: number; trend?: "ema" | "main" | "off"; main?: (string | null)[]; maxRiskAtr?: number; warmup?: number; keep?: number;
+    mode?: ScalpMode; right?: number; trend?: "ema" | "main" | "off"; main?: (string | null)[]; maxRiskAtr?: number; warmup?: number; keep?: number;
   }): { book: ScalpBook; trades: ScalpTrade[] };
   export function scalpStats(trades: ScalpTrade[]): { n: number; closed: number; wins: number; losses: number; totalR: number; avgR: number | null };
   export const WIDE_ATR: number;

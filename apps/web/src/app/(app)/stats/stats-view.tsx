@@ -2,7 +2,7 @@
 import { Fragment, useMemo, useState } from "react";
 import { SYMBOLS, TIMEFRAMES, tfSeconds } from "@qt/shared/market";
 import { confluenceHistory, mainTrend, type ConfluenceEpisode } from "@qt/core/patterns";
-import { hiddenDivScalp, SCALP_WARMUP, scalpStats, type ScalpTrade } from "@qt/core/scalp";
+import { hiddenDivScalp, SCALP_WARMUP, scalpStats, type ScalpMode, type ScalpTrade } from "@qt/core/scalp";
 import { btn, Empty, Kpi, Panel } from "@/components/ui";
 import { autoHtf, fetchHistory } from "../charts/feed";
 import type { Bar } from "../charts/price-chart";
@@ -18,6 +18,7 @@ const OUTCOME: Record<ScalpTrade["status"], { text: string; tone: string }> = {
   tp3: { text: "TP3 full", tone: "text-up" },
   tp2: { text: "TP2 → SL về TP1", tone: "text-up" },
   tp1: { text: "TP1 → BE", tone: "text-up" },
+  tp: { text: "Chạm TP", tone: "text-up" },
   sl: { text: "SL", tone: "text-down" },
   open: { text: "Đang chạy", tone: "text-accent" },
   pending: { text: "Chờ khớp", tone: "text-accent" },
@@ -41,7 +42,7 @@ const tfOrder = (tf: string) => TFS.findIndex((t) => t.tf === tf);
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 /** One timeframe: its bars from `from` minus the warm-up, the main-trend bars, then both readings. */
-async function readTimeframe(symbol: string, tf: string, from: number, scalpTrend: "ema" | "main" | "off", onNote: (s: string) => void) {
+async function readTimeframe(symbol: string, tf: string, from: number, scalpTrend: "ema" | "main" | "off", mode: ScalpMode, onNote: (s: string) => void) {
   const need = Math.min(MAX_BARS, Math.ceil((Date.now() / 1000 - from) / tfSeconds(tf)) + WARMUP);
   const got = await fetchHistory(symbol, tf, need, (n) => onNote(`${tfLabel(tf)}: ${n.toLocaleString("vi-VN")} nến`));
   if (got.error || got.bars.length < 60) return { conf: [] as Conf[], trades: [] as Trade[], note: `${tfLabel(tf)}: ${got.error ?? "không đủ dữ liệu"}` };
@@ -55,7 +56,7 @@ async function readTimeframe(symbol: string, tf: string, from: number, scalpTren
   await tick();
   const main = mainTrend(bars, htfBars).state;
   const conf = confluenceHistory(bars, { main, minCount: 2, ahead: AHEAD, from }).map((e) => ({ ...e, tf }));
-  const trades = hiddenDivScalp(bars, { trend: scalpTrend, main: scalpTrend === "main" ? main : undefined, warmup: SCALP_WARMUP, forming: true })
+  const trades = hiddenDivScalp(bars, { mode, trend: scalpTrend, main: scalpTrend === "main" ? main : undefined, warmup: SCALP_WARMUP, forming: true })
     .filter((t) => t.time >= from).map((t) => ({ ...t, tf }));
   const short = bars[0].time > from - WARMUP * tfSeconds(tf) ? ` (lịch sử chỉ có từ ${new Date(bars[0].time * 1000).toLocaleDateString("vi-VN")})` : "";
   return { conf, trades, note: short ? `${tfLabel(tf)}${short}` : "" };
@@ -66,6 +67,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
   const [days, setDays] = useState(7);
   const [tfs, setTfs] = useState<string[]>(TFS.map((t) => t.tf));
   const [scalpTrend, setScalpTrend] = useState<"ema" | "main" | "off">("ema");
+  const [mode, setMode] = useState<ScalpMode>("confirm");
   const [minCount, setMinCount] = useState(2);
   const [show, setShow] = useState<string[]>([]);    // timeframes shown in the lists; empty = all read
   const [busy, setBusy] = useState("");
@@ -80,7 +82,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
     for (const tf of order) {
       setBusy(`Đang đọc ${tfLabel(tf)}…`);
       try {
-        const r = await readTimeframe(symbol, tf, from, scalpTrend, (s) => setBusy(`Đang tải ${s}…`));
+        const r = await readTimeframe(symbol, tf, from, scalpTrend, mode, (s) => setBusy(`Đang tải ${s}…`));
         out.conf.push(...r.conf); out.trades.push(...r.trades);
         if (r.note) out.notes.push(r.note);
       } catch { out.notes.push(`${tfLabel(tf)}: lỗi khi tải dữ liệu`); }
@@ -148,6 +150,10 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
             <select value={scalpTrend} onChange={(e) => setScalpTrend(e.target.value as typeof scalpTrend)} className={sel}>
               <option value="ema">EMA50 / EMA200</option><option value="main">Xu hướng chính (khung lớn)</option><option value="off">Không lọc</option>
             </select></label>
+          <label className="grid gap-1" title="Chờ xác nhận: vào sau khi đỉnh/đáy RSI được xác nhận. Vào sớm: vào ngay khi nến đỉnh/đáy đóng, SL qua đỉnh/đáy thứ nhất, một TP 3.5R"><span className="text-xs text-muted">Kiểu vào lệnh</span>
+            <select value={mode} onChange={(e) => setMode(e.target.value as ScalpMode)} className={sel}>
+              <option value="confirm">Chờ xác nhận</option><option value="early">Vào sớm</option>
+            </select></label>
           <button onClick={run} disabled={!!busy || !tfs.length} className={btn.primary}>
             {busy ? "Đang chạy…" : "Chạy thống kê"}</button>
           {busy && <span className="text-xs text-muted">{busy}</span>}
@@ -155,7 +161,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
         <p className="mt-2 text-xs text-muted">
           Hợp lưu: 4 điều kiện của checklist (thuận xu hướng chính, phân kỳ / hội tụ ẩn, tín hiệu tại EMA200, volume tăng đột biến) đọc lại ở từng nến;
           mỗi lần đạt ≥2 điều kiện được ghi một dòng (kéo dài tới khi số điều kiện tụt dưới mức đó hoặc đổi hướng), kèm biên độ giá {AHEAD} nến sau đó theo ATR.
-          Scalp: chốt 1/3 mỗi TP, dời SL về hoà sau TP1 và về TP1 sau TP2. Giờ theo máy của bạn.
+          Scalp: chốt 1/3 mỗi TP, dời SL về hoà sau TP1 và về TP1 sau TP2; kiểu Vào sớm đóng cả lệnh ở một TP 3.5R. Giờ theo máy của bạn.
         </p>
       </Panel>
 
@@ -178,7 +184,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
                 <thead className="text-muted">
                   <tr className="border-b border-border">
                     <th className="py-1 text-left">Khung</th><th>Hợp lưu 4/4</th><th>3/4</th><th>2/4</th><th title={`Biên độ thuận chiều trung bình trong ${AHEAD} nến sau`}>Thuận TB</th><th title={`Biên độ ngược chiều trung bình trong ${AHEAD} nến sau`}>Ngược TB</th>
-                    <th className="pl-4">Lệnh scalp</th><th>TP3 full</th><th>TP2</th><th>TP1 → BE</th><th>SL</th><th>Đang chạy</th><th>Tổng R</th>
+                    <th className="pl-4">Lệnh scalp</th><th title="Chạm đủ TP3, hoặc chạm TP của lệnh vào sớm">TP cuối</th><th>TP2</th><th>TP1 → BE</th><th>SL</th><th>Đang chạy</th><th>Tổng R</th>
                   </tr>
                 </thead>
                 <tbody className="font-mono">
@@ -187,7 +193,7 @@ export function DailyStatsView({ initialSymbol }: { initialSymbol: string }) {
                       <td className="py-1 text-left font-sans">{tfLabel(r.tf)}</td>
                       <td>{r.n4}</td><td>{minCount <= 3 ? r.n3 : "—"}</td><td>{minCount <= 2 ? r.n2 : "—"}</td>
                       <td className="text-up">{r.mfe == null ? "—" : `${r.mfe.toFixed(1)} ATR`}</td><td className="text-down">{r.mae == null ? "—" : `${r.mae.toFixed(1)} ATR`}</td>
-                      <td className="pl-4">{r.tr.length}</td><td>{r.out("tp3")}</td><td>{r.out("tp2")}</td><td>{r.out("tp1")}</td><td>{r.out("sl")}</td><td>{r.out("open") + r.out("pending")}</td>
+                      <td className="pl-4">{r.tr.length}</td><td>{r.out("tp3") + r.out("tp")}</td><td>{r.out("tp2")}</td><td>{r.out("tp1")}</td><td>{r.out("sl")}</td><td>{r.out("open") + r.out("pending")}</td>
                       <td className={r.st.totalR > 0 ? "text-up" : r.st.totalR < 0 ? "text-down" : ""}>{fmtR(r.st.closed ? r.st.totalR : null)}</td>
                     </tr>
                   ))}
@@ -280,7 +286,7 @@ function ScalpTable({ rows, digits }: { rows: Trade[]; digits: number }) {
                     <tr className="border-b border-border/50 text-right" title={`${t.reasons.join("\n")}\nVolume ${t.volRatio.toFixed(1)}× · ATR ${fmt(t.atr, digits)}${t.exitTime ? `\nĐóng lúc ${hhmm(t.exitTime)}` : ""}`}>
                       <td className="py-1 text-left">{hhmm(t.time)}</td>
                       <td className="text-left font-sans">{tfLabel(t.tf)}</td>
-                      <td className={`text-left font-sans ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲ Mua" : "▼ Bán"}<span className="text-muted"> {t.entryType === "limit" ? "chờ" : "thị trường"}</span></td>
+                      <td className={`text-left font-sans ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲ Mua" : "▼ Bán"}<span className="text-muted"> {t.entryType === "limit" ? "chờ" : t.early ? "vào sớm" : "thị trường"}</span></td>
                       <td>{fmt(t.entry, digits)}</td>
                       <td className="text-down">{fmt(t.sl, digits)}</td>
                       {[0, 1, 2].map((k) => (

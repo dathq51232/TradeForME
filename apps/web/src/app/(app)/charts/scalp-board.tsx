@@ -1,7 +1,7 @@
 "use client";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { TIMEFRAMES, tfSeconds } from "@qt/shared/market";
-import { hiddenDivScalp, SCALP_WARMUP, scalpStats, type ScalpTrade } from "@qt/core/scalp";
+import { hiddenDivScalp, SCALP_WARMUP, scalpStats, type ScalpMode, type ScalpTrade } from "@qt/core/scalp";
 import { mainTrend } from "@qt/core/patterns";
 import { CONTRACT_DEFAULT, contractOf, saveRisk, sizingOn, useRiskSettings } from "@/lib/risk-settings";
 import { autoHtf, fetchHistory } from "./feed";
@@ -49,7 +49,7 @@ const WARMUP = 300;
 /** At most this many bars of one timeframe (1m over a whole month is about 45,000). */
 const MAX_BARS = 50_000;
 
-type TfResult = { tf: string; label: string; trades: ScalpTrade[]; from: number | null; error?: string };
+type TfResult = { tf: string; label: string; trades: ScalpTrade[]; /** the other way in, over the same month */ other: ScalpTrade[]; from: number | null; error?: string };
 
 function monthRange(back: number) {
   const now = new Date();
@@ -62,7 +62,7 @@ function monthRange(back: number) {
  * The scalp of the month on 1m to 1D, with the chart's own scalp settings: trades, wins, losses, total R and, with a
  * balance, the money it made at the chosen risk. Loads the history when asked (1m is heavy) and keeps it per symbol.
  */
-export function ScalpBoard({ symbol, trend, right }: { symbol: string; trend: "ema" | "main" | "off"; right: number }) {
+export function ScalpBoard({ symbol, trend, right, mode }: { symbol: string; mode: ScalpMode; trend: "ema" | "main" | "off"; right: number }) {
   const risk = useRiskSettings();
   const sized = sizingOn(risk);
   const [back, setBack] = useState(0);
@@ -104,16 +104,18 @@ export function ScalpBoard({ symbol, trend, right }: { symbol: string; trend: "e
     if (hist.key !== key) return null;
     return BOARD_TFS.map(({ tf, label }) => {
       const bs = hist.bars[tf];
-      if (!bs?.length) return { tf, label, trades: [], from: null, error: hist.errors[tf] ?? "không có dữ liệu" };
+      if (!bs?.length) return { tf, label, trades: [], other: [], from: null, error: hist.errors[tf] ?? "không có dữ liệu" };
       const htf = trend === "main" ? autoHtf(tf) : null;
       const main = trend === "main" ? mainTrend(bs, (htf && hist.bars[htf]) || undefined).state : undefined;
-      const all = hiddenDivScalp(bs, { right, trend, main, maxRiskAtr: sized ? Infinity : 3, warmup: SCALP_WARMUP, forming: true });
-      return { tf, label, trades: all.filter((t) => t.time >= month.from && t.time < month.to), from: bs[Math.min(bs.length - 1, WARMUP)]?.time ?? null };
+      const read = (m: ScalpMode) => hiddenDivScalp(bs, { mode: m, right: m === "early" ? 3 : right, trend, main, maxRiskAtr: sized ? Infinity : 3, warmup: SCALP_WARMUP, forming: true })
+        .filter((t) => t.time >= month.from && t.time < month.to);
+      return { tf, label, trades: read(mode), other: read(mode === "early" ? "confirm" : "early"), from: bs[Math.min(bs.length - 1, WARMUP)]?.time ?? null };
     });
-  }, [hist, key, trend, right, sized, month]);
+  }, [hist, key, trend, right, mode, sized, month]);
 
   const cash = (risk.balance * risk.riskPct) / 100;
-  const rows = results?.map((r) => ({ ...r, st: scalpStats(r.trades) }));
+  const rows = results?.map((r) => ({ ...r, st: scalpStats(r.trades), alt: scalpStats(r.other) }));
+  const altName = mode === "early" ? "Chờ xác nhận" : "Vào sớm";
   const best = rows?.filter((r) => r.st.closed >= 3).sort((a, b) => b.st.totalR - a.st.totalR)[0] ?? null;
 
   return (
@@ -133,12 +135,13 @@ export function ScalpBoard({ symbol, trend, right }: { symbol: string; trend: "e
       {!results && !busy && <p className="text-muted">Bấm “Tổng hợp” để chạy chiến lược trên 1m → 1D của {symbol} trong tháng (khung 1m tải khá nhiều nến).</p>}
       {rows && (
         <>
-          <table className="w-full font-mono">
+          <table className="[&_td+td]:pl-2 [&_th+th]:pl-2 w-full font-mono">
             <thead>
               <tr className="text-left text-muted">
                 <th className="font-normal">Khung</th><th className="text-right font-normal">Lệnh</th><th className="text-right font-normal">T/T</th>
                 <th className="text-right font-normal">% thắng</th><th className="text-right font-normal">Tổng R</th>
                 {sized && <th className="text-right font-normal">Lãi/lỗ</th>}
+                <th className="text-right font-normal" title={`Tổng R trong cùng tháng nếu dùng kiểu “${altName}”`}>{altName}</th>
               </tr>
             </thead>
             <tbody>
@@ -148,13 +151,14 @@ export function ScalpBoard({ symbol, trend, right }: { symbol: string; trend: "e
                   <tr key={r.tf} className={best?.tf === r.tf ? "bg-up/10" : ""}
                     title={r.error ? r.error : late ? `Dữ liệu chỉ có từ ${new Date(r.from! * 1000).toLocaleDateString("vi-VN")}` : undefined}>
                     <td className="font-sans font-medium">{r.label}{late ? <span className="text-warn">*</span> : null}</td>
-                    {r.error ? <td colSpan={sized ? 5 : 4} className="text-right font-sans text-muted">{r.error}</td> : (
+                    {r.error ? <td colSpan={sized ? 6 : 5} className="text-right font-sans text-muted">{r.error}</td> : (
                       <>
                         <td className="text-right">{r.st.n}</td>
                         <td className="text-right"><span className="text-up">{r.st.wins}</span>/<span className="text-down">{r.st.losses}</span></td>
                         <td className="text-right">{r.st.closed ? `${Math.round((100 * r.st.wins) / r.st.closed)}%` : "—"}</td>
                         <td className={`text-right ${r.st.totalR > 0 ? "text-up" : r.st.totalR < 0 ? "text-down" : "text-muted"}`}>{r.st.closed ? fmtR(r.st.totalR) : "—"}</td>
                         {sized && <td className={`text-right ${r.st.totalR > 0 ? "text-up" : r.st.totalR < 0 ? "text-down" : "text-muted"}`}>{r.st.closed ? money(r.st.totalR * cash) : "—"}</td>}
+                        <td className="text-right text-muted" title={`${r.alt.closed} lệnh đã đóng, thắng ${r.alt.wins}`}>{r.alt.closed ? fmtR(r.alt.totalR) : "—"}</td>
                       </>
                     )}
                   </tr>
@@ -168,7 +172,7 @@ export function ScalpBoard({ symbol, trend, right }: { symbol: string; trend: "e
               : "Chưa khung nào đủ 3 lệnh đã đóng để so sánh."}
           </p>
           <p className="text-muted/70">
-            Lệnh tính theo ngày ra tín hiệu; chốt 1/3 mỗi TP như trên chart. {sized ? `Lãi/lỗ ước tính = R × $${cash.toLocaleString("en-US", { maximumFractionDigits: 2 })} rủi ro mỗi lệnh.` : "Nhập vốn để xem lãi/lỗ bằng $."} * dữ liệu không phủ hết tháng.
+            Lệnh tính theo ngày ra tín hiệu; {mode === "early" ? "vào sớm, đóng cả lệnh ở một TP 3.5R" : "chốt 1/3 mỗi TP như trên chart"}. Chưa trừ spread và phí. {sized ? `Lãi/lỗ ước tính = R × $${cash.toLocaleString("en-US", { maximumFractionDigits: 2 })} rủi ro mỗi lệnh.` : "Nhập vốn để xem lãi/lỗ bằng $."} * dữ liệu không phủ hết tháng.
           </p>
         </>
       )}

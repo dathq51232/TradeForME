@@ -107,6 +107,7 @@ export function activeSignals(o: {
   }
   if (o.candle && o.candle.bias !== 0) out.push({ id: "candle", tf: o.tf, dir: o.candle.bias, text: `Nến ${o.candle.name} ${o.tfLabel}` });
   for (const t of o.scalp) {
+    if (t.early) continue;   // the measured figures are those of confirmed entries
     if ((t.status === "pending" || t.status === "open") && t.i >= o.bars - 1 - LIVE_BARS) out.push({ id: "scalp", tf: o.tf, dir: t.dir, text: `${t.name} ${o.tfLabel}` });
   }
   for (const p of elliottPredictions(o.elliott)) out.push({ id: p.kind, tf: o.tf, dir: p.dir, text: `Elliott ${o.tfLabel}: ${p.label}`, repaints: true });
