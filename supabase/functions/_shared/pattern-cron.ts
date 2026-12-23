@@ -24,7 +24,7 @@ import { elliottPredictions } from "./vendor/signal-test.js";
 import { SIGNAL_STATS, rejectStat } from "./vendor/signal-stats.js";
 import {
   SYMBOLS, BINANCE_NATIVE, binanceInterval, parseBinance, YAHOO_NATIVE, parseYahoo, parseBrokerRows, tfSeconds,
-  BINANCE_SPOT_HOST, BINANCE_FUTURES_HOST, usesFutures, scaleBars, fetchSpotUsdFactor,
+  BINANCE_SPOT_HOST, usesFutures, fetchFuturesUsd, joinDaily,
 } from "./vendor/market.js";
 import { isIntraday, nativeBase, parseTf, resample } from "./vendor/series.js";
 
@@ -39,7 +39,7 @@ export type LogEntry = {
 };
 export type OpenSignal = { id: number; symbol: string; tf: string; dir: number; price: number; hit: number; fail: number; horizon: number; emitted_at: number };
 export type Resolved = { id: number; outcome: "hit" | "miss" | "expired"; resolved_at: number; r: number | null };
-type SymbolInfo = { digits: number; binance?: string; futures?: string; yahoo?: string; broker?: boolean };
+type SymbolInfo = { digits: number; binance?: string; futures?: string; futuresDaily?: boolean; yahoo?: string; broker?: boolean };
 
 export const TFS = ["5m", "15m", "30m", "1h", "4h", "1D"];
 /** Markets whose signals are logged on every timeframe, whether or not anyone follows them. */
@@ -63,17 +63,18 @@ async function getJson(f: Fetch, url: string, headers: Record<string, string> = 
   return r.json();
 }
 
-/** The chart's sources, in the chart's order: broker M1 bars when fresh, then Binance spot, Binance futures
- * (gold, silver, oil up to H4), then Yahoo. `count` bars at most. */
+/** The chart's sources, in the chart's order: Binance spot, Binance futures in spot USD (gold, silver, oil up to H4;
+ * gold on every timeframe), broker M1 bars when fresh, then Yahoo. `count` bars at most. */
 export async function getBars(f: Fetch, db: Db, symbol: string, tf: string, now: number, count = BARS): Promise<Bar[]> {
   const info = (SYMBOLS as Record<string, SymbolInfo>)[symbol];
   if (!info) throw new Error(`unknown symbol ${symbol}`);
   const done = (bars: Bar[], base: string) => (base === tf ? bars : (resample(bars, tf) as Bar[])).slice(-count);
-  if (info.broker && isIntraday(tf) && parseTf(tf).seconds <= 14400) {
-    const rows = (await rpc(db, "broker_bars_m1", { p_symbol: symbol, p_limit: Math.min(count * (parseTf(tf).seconds / 60), 20000) })) as unknown[] | null;
-    const bars = rows?.length ? (parseBrokerRows(rows) as Bar[]) : [];
-    if (bars.length && now - bars[bars.length - 1].time <= 300) return done(bars, "1m");
-  }
+  const yahoo = async (tf: string) => {
+    const base = nativeBase(tf, Object.keys(YAHOO_NATIVE)) as string;
+    const [interval, range] = (YAHOO_NATIVE as Record<string, [string, string]>)[base];
+    const j = await getJson(f, `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(info.yahoo!)}?interval=${interval}&range=${range}&includePrePost=false`);
+    return { bars: parseYahoo(j, !isIntraday(base)) as Bar[], base };
+  };
   const binance = async (hosts: string[], path: string, ticker: string, page: number) => {
     const base = nativeBase(tf, BINANCE_NATIVE) as string;
     const ratio = Math.max(1, Math.round(parseTf(tf).seconds / parseTf(base).seconds));
@@ -90,18 +91,25 @@ export async function getBars(f: Fetch, db: Db, symbol: string, tf: string, now:
     if (b) return b;
   }
   if (info.futures && usesFutures(info, tf)) {
-    // 451 from some regions: Yahoo next. In spot USD like the chart, so patterns sit at the prices users see.
-    const [b, factor] = await Promise.all([
-      binance([BINANCE_FUTURES_HOST], "/fapi/v1/klines", info.futures, 1500),
-      fetchSpotUsdFactor(f, info.futures),
-    ]);
-    if (b) return scaleBars(b, factor) as Bar[];
+    // 451 from some regions: the next source. In spot USD like the chart, so patterns sit at the prices users see.
+    try {
+      const get = (url: string) => getJson(f, url);
+      if (isIntraday(tf)) return (await fetchFuturesUsd(get, info.futures, tf, count)).bars as Bar[];
+      const [recent, older] = await Promise.all([
+        fetchFuturesUsd(get, info.futures, "1D", 1500),
+        info.yahoo ? yahoo("1D").then((y) => y.bars).catch(() => []) : [],
+      ]);
+      return done(joinDaily(older, recent.bars) as Bar[], "1D");
+    } catch { /* next source */ }
+  }
+  if (info.broker && isIntraday(tf) && parseTf(tf).seconds <= 14400) {
+    const rows = (await rpc(db, "broker_bars_m1", { p_symbol: symbol, p_limit: Math.min(count * (parseTf(tf).seconds / 60), 20000) })) as unknown[] | null;
+    const bars = rows?.length ? (parseBrokerRows(rows) as Bar[]) : [];
+    if (bars.length && now - bars[bars.length - 1].time <= 300) return done(bars, "1m");
   }
   if (info.yahoo) {
-    const base = nativeBase(tf, Object.keys(YAHOO_NATIVE)) as string;
-    const [interval, range] = (YAHOO_NATIVE as Record<string, [string, string]>)[base];
-    const j = await getJson(f, `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(info.yahoo)}?interval=${interval}&range=${range}&includePrePost=false`);
-    return done(parseYahoo(j, !isIntraday(base)) as Bar[], base);
+    const y = await yahoo(tf);
+    return done(y.bars, y.base);
   }
   throw new Error(`no source for ${symbol}`);
 }

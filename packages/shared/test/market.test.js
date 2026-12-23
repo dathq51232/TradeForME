@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   SYMBOLS, DEFAULT_WATCHLIST, TF_IDS, parseBinance, parseCoinbase, parseYahoo, parseBrokerRows, quoteFromDaily, dedupeBars, quoteFromTicker, tickerStreamUrl, spotUsdFactor, scaleBars, fetchSpotUsdFactor,
+  usesFutures, toSpotUsd, fetchFuturesUsd, mt5Correction, joinDaily, isWeekend,
 } from "../src/market.js";
 
 test("every symbol has a source and the watchlist only names known symbols", () => {
@@ -79,4 +80,61 @@ test("fetchSpotUsdFactor reads premiumIndex and USDCUSDT, null when a call fails
   assert.ok(Math.abs((await fetchSpotUsdFactor(ok, "XAUUSDT")) - 100 / 101) < 1e-12);
   assert.equal(await fetchSpotUsdFactor(async () => ({ ok: false }), "XAUUSDT"), null);
   assert.equal(await fetchSpotUsdFactor(async () => { throw new Error("451"); }, "XAUUSDT"), null);
+});
+
+const flat = (time, close) => ({ time, open: close, high: close, low: close, close, volume: 1 });
+
+test("each perpetual candle is converted with the factor of its own time, and later candles never change it", () => {
+  // the premium goes from 1% to 0 halfway; USDT is 0.1% under a dollar
+  const n = 40, perp = Array.from({ length: n }, (_, i) => flat(i * 60, i < 20 ? 101 : 100));
+  const index = perp.map((b) => flat(b.time, 100)), usd = [flat(0, 1.001), flat(1200, 1.001)];
+  const { bars, factor } = toSpotUsd(perp, index, usd);
+  assert.ok(Math.abs(bars[10].close - 100 / 1.001) < 1e-9 && Math.abs(bars[39].close - 100 / 1.001) < 1e-9);
+  assert.ok(Math.abs(factor - 1 / 1.001) < 1e-12);
+  for (let k = 1; k <= n; k++) assert.deepEqual(toSpotUsd(perp.slice(0, k), index, usd).bars, bars.slice(0, k));
+  // one stray index minute does not make a jump
+  const stray = index.map((b, i) => (i === 30 ? flat(b.time, 101) : b));
+  assert.ok(Math.abs(toSpotUsd(perp, stray, usd).bars[30].close - 100 / 1.001) < 1e-9);
+  // candles before the first known factor take that one; without an index the candles stay as they came
+  assert.ok(Math.abs(toSpotUsd(perp, index.slice(3), usd).bars[0].close - 100 / 1.001) < 1e-9);
+  assert.deepEqual(toSpotUsd(perp, [], usd), { bars: perp, factor: null });
+});
+
+test("fetchFuturesUsd needs the perpetual only, and pages USDC/USDT past 1000", async () => {
+  const asked = [];
+  const rows = (n, c, end = 90_000_000) => Array.from({ length: n }, (_, i) => [end - (n - 1 - i) * 60000, c, c, c, c, 1]);
+  const get = async (url) => {
+    asked.push(url);
+    const n = Number(/limit=(\d+)/.exec(url)[1]);
+    if (url.includes("/fapi/v1/klines")) return rows(n, "101");
+    if (url.includes("indexPriceKlines")) return rows(n, "100");
+    return rows(n, "1", Number(/endTime=(\d+)/.exec(url)?.[1] ?? 90_000_000));
+  };
+  const got = await fetchFuturesUsd(get, "XAUUSDT", "1m", 1500);
+  assert.equal(got.bars.length, 1500);
+  assert.ok(got.bars.every((b) => Math.abs(b.close - 100) < 1e-9));
+  assert.deepEqual(asked.filter((u) => u.includes("USDCUSDT")).map((u) => /limit=(\d+)/.exec(u)[1]), ["1000", "500"]);
+  const noIndex = await fetchFuturesUsd(async (u) => { if (!u.includes("/fapi/v1/klines")) throw new Error("451"); return get(u); }, "XAUUSDT", "1m", 5);
+  assert.deepEqual([noIndex.factor, noIndex.bars[0].close], [null, 101]);
+  await assert.rejects(fetchFuturesUsd(async () => { throw new Error("451"); }, "XAUUSDT", "1m", 5), /451/);
+});
+
+test("the MT5 correction follows the EA's fresh prices only", () => {
+  const spot = Array.from({ length: 30 }, (_, i) => flat(i * 60, 3600)), mt5 = spot.slice(0, 29).map((b) => flat(b.time, 3599.4));
+  assert.ok(Math.abs(3600 * mt5Correction(mt5, spot, 1800) - 3599.4) < 1e-9);
+  assert.equal(mt5Correction(mt5, spot, 28 * 60 + 301), null, "the EA stopped more than five minutes ago");
+  assert.equal(mt5Correction([], spot, 1800), null);
+  assert.equal(mt5Correction(mt5.slice(-2), spot, 1800), null, "too few minutes in common");
+  assert.equal(mt5Correction(mt5.map((b) => flat(b.time, 3000)), spot, 1800), null, "another market");
+});
+
+test("gold's days: the perpetual, and before it the futures at its level; no weekend candles", () => {
+  assert.ok(usesFutures(SYMBOLS.XAUUSD, "1D") && usesFutures(SYMBOLS.XAUUSD, "1W") && !usesFutures(SYMBOLS.WTI, "1D") && usesFutures(SYMBOLS.WTI, "4h"));
+  const D = 86400, mon = 4 * D; // 1970-01-05
+  const older = Array.from({ length: 40 }, (_, i) => flat(mon + i * D, 102)), recent = Array.from({ length: 30 }, (_, i) => flat(mon + (14 + i) * D, 100));
+  const out = joinDaily(older, recent);
+  assert.ok(out.every((b) => !isWeekend(b.time) && Math.abs(b.close - 100) < 1e-9));
+  assert.deepEqual(out.map((b) => b.time), [...new Set(out.map((b) => b.time))].sort((a, b) => a - b));
+  assert.equal(out[0].time, mon);
+  assert.equal(joinDaily(older, []).length, 30, "without the perpetual, the futures as they are");
 });

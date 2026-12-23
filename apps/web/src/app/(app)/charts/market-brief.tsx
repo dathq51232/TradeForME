@@ -9,6 +9,7 @@ import type { ElliottCount } from "@qt/core/elliott";
 import type { ConfluenceItem } from "@qt/core/patterns";
 import { ALONE_NOTE, SIGNAL_STATS, VERDICT_LABEL, conclusion, signalStat, signalVerdict, statText, verdictOf, type ActiveSignal, type JudgedSignal } from "@qt/core/signal-stats";
 import { structureLive } from "@qt/core/structure";
+import { fetchBars } from "./feed";
 import { REPAINT_NOTE } from "./measured";
 import { RsiBreakCard } from "./rsi-break-card";
 import type { BoardRead } from "./structure-board";
@@ -52,8 +53,8 @@ export function useTrendBoard(markets: string[]) {
     let alive = true;
     const list = key ? key.split(",") : [];
     const run = () => list.forEach((m) => {
-      fetch(`/api/bars?symbol=${m}&tf=1D&limit=750`).then((r) => (r.ok ? r.json() : Promise.reject()))
-        .then((j: { bars: Bar[] }) => {
+      fetchBars(m, "1D", 750).then((r) => (r.error ? Promise.reject(new Error(r.error)) : r))
+        .then((j) => {
           // the last daily bar is still forming: the trend is read on closed days, like the alerts
           const closed = j.bars.filter((b) => b.time + 86400 <= Date.now() / 1000);
           if (alive) setRows((x) => ({ ...x, [m]: trendSummary(closed) }));

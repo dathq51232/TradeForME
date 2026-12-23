@@ -3,12 +3,14 @@
 // bars come from, and the pure parsers for each provider. Network calls live in apps/web.
 
 /**
- * Supported chart symbols. Gold, silver and oil prefer broker M1 bars pushed by the master EA (table bars_m1);
- * without them, intraday charts use Binance's TradFi perpetuals (`futures`: realtime, 24/7, they track the spot
- * price), and daily/weekly charts the public COMEX/NYMEX futures from Yahoo (about 10 minutes late, but years of history).
+ * Supported chart symbols. Gold, silver and oil run on Binance's TradFi perpetuals (`futures`: realtime, 24/7),
+ * converted candle by candle to spot USD (fetchFuturesUsd) and, while the master EA sends its M1 prices, to the MT5
+ * broker's own quote (mt5Correction). Daily and weekly charts use the public COMEX/NYMEX futures from Yahoo (about 10
+ * minutes late, but years of history); with `futuresDaily` they too run on the perpetual, and Yahoo, brought to its
+ * level, only fills the years before it opened (joinDaily).
  */
 export const SYMBOLS = {
-  XAUUSD: { name: "Vàng / USD", group: "Kim loại", digits: 2, yahoo: "GC=F", proxy: "Vàng tương lai COMEX (GC=F)", futures: "XAUUSDT", broker: true },
+  XAUUSD: { name: "Vàng / USD", group: "Kim loại", digits: 2, yahoo: "GC=F", proxy: "Vàng tương lai COMEX (GC=F)", futures: "XAUUSDT", futuresDaily: true, broker: true },
   XAGUSD: { name: "Bạc / USD", group: "Kim loại", digits: 3, yahoo: "SI=F", proxy: "Bạc tương lai COMEX (SI=F)", futures: "XAGUSDT", broker: true },
   BTCUSD: { name: "Bitcoin / USD", group: "Crypto", digits: 2, binance: "BTCUSDT", coinbase: "BTC-USD" },
   ETHUSD: { name: "Ethereum / USD", group: "Crypto", digits: 2, binance: "ETHUSDT", coinbase: "ETH-USD" },
@@ -84,8 +86,83 @@ export async function fetchSpotUsdFactor(fetchFn, ticker) {
   }
 }
 
-/** True when the perpetual is the source for this symbol and timeframe (intraday up to 4h). */
-export const usesFutures = (info, tf) => Boolean(info?.futures) && tfSeconds(tf) <= FUTURES_MAX_TF_SECONDS;
+/** True when the perpetual is the source for this symbol and timeframe (intraday up to 4h; every one with `futuresDaily`). */
+export const usesFutures = (info, tf) => Boolean(info?.futures) && (Boolean(info.futuresDaily) || tfSeconds(tf) <= FUTURES_MAX_TF_SECONDS);
+
+const median = (a) => { const s = [...a].sort((x, y) => x - y); return s.length % 2 ? s[s.length >> 1] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2; };
+
+/**
+ * Perpetual candles in spot USD, each with the factor of its own time: the premium over the index and the USDT rate
+ * drift, and today's factor put candles a few weeks old off by 5 dollars and more on gold. A candle's factor is the
+ * median of its own and the ones just before it (one stray minute does not make a jump), so later candles never
+ * change it. `index`: index-price candles of the same times; `usd`: USDC/USDT candles (the nearest earlier one is used).
+ * @returns {{ bars: Bar[], factor: number | null }} factor: the newest one; null (and the bars as they came) without an index
+ */
+export function toSpotUsd(bars, index, usd, smooth = 5) {
+  const at = new Map(index.map((b) => [b.time, b.close]));
+  const raw = [], out = [];
+  let u = 0, f = null, seen = false;
+  for (const b of bars) {
+    while (u + 1 < usd.length && usd[u + 1].time <= b.time) u++;
+    const x = spotUsdFactor(b.close, at.get(b.time), usd[u]?.close);
+    if (x) { raw.push(x); f = median(raw.slice(-smooth)); if (!seen) { seen = true; for (let i = 0; i < out.length; i++) out[i] = scaleBars([out[i]], f)[0]; } }
+    out.push(f ? scaleBars([b], f)[0] : b);
+  }
+  return { bars: out, factor: f };
+}
+
+/**
+ * Perpetual candles from Binance in spot USD (toSpotUsd), up to 1500, the newest or those opening before `end` (unix
+ * seconds). `getJson(url)` fetches and throws on failure; only the perpetual's own candles are required.
+ */
+export async function fetchFuturesUsd(getJson, ticker, tf, limit, end) {
+  const n = Math.min(Math.max(Math.ceil(limit), 1), 1500), iv = binanceInterval(tf);
+  const q = (size, before) => `&interval=${iv}&limit=${size}${before ? `&endTime=${before}` : ""}`;
+  const last = end ? end * 1000 - 1 : 0;
+  const usdc = `${BINANCE_SPOT_HOST}/api/v3/klines?symbol=${USD_PROXY_TICKER}`;
+  const [bars, index, usd] = await Promise.all([
+    getJson(`${BINANCE_FUTURES_HOST}/fapi/v1/klines?symbol=${ticker}${q(n, last)}`).then(parseBinance),
+    getJson(`${BINANCE_FUTURES_HOST}/fapi/v1/indexPriceKlines?pair=${ticker}${q(n, last)}`).then(parseBinance).catch(() => []),
+    // the spot API gives 1000 a call
+    getJson(usdc + q(Math.min(n, 1000), last)).then(async (rows) => {
+      const more = n > 1000 && rows.length ? await getJson(usdc + q(n - 1000, rows[0][0] - 1)).catch(() => []) : [];
+      return parseBinance([...more, ...rows]);
+    }).catch(() => []),
+  ]);
+  return toSpotUsd(bars, index, usd, tfSeconds(tf) < 3600 ? 5 : 3);
+}
+
+/** How old the EA's newest M1 candle may be for MT5 to set the price: an older gap was no better than none. */
+export const MT5_FRESH_SECONDS = 300;
+const MT5_MINUTES = 15;
+/**
+ * What is left between the converted price and the MT5 broker's quote (MT5 charts the bid, and each broker has its
+ * own): a multiplier for converted prices, the median over the last minutes both have. Null when the EA's prices are
+ * old, too few, or too far off to be the same market.
+ * @param {Bar[]} mt5 closed M1 candles from the EA; `spot`: converted 1m candles
+ */
+export function mt5Correction(mt5, spot, now) {
+  if (!mt5.length || now - mt5[mt5.length - 1].time > MT5_FRESH_SECONDS) return null;
+  const at = new Map(spot.map((b) => [b.time, b.close]));
+  const r = mt5.filter((b) => b.close > 0 && at.get(b.time) > 0).slice(-MT5_MINUTES).map((b) => b.close / at.get(b.time));
+  if (r.length < 3) return null;
+  const k = median(r);
+  return k > 0.98 && k < 1.02 ? k : null;
+}
+
+/** Saturday or Sunday (UTC): the perpetual trades on, an MT5 daily chart has no candle. */
+export const isWeekend = (time) => [0, 6].includes(new Date(time * 1000).getUTCDay());
+/**
+ * Daily candles of a market whose perpetual is young: the perpetual's own (converted), and before its first one the
+ * years of `older` (COMEX futures) times the ratio of the two over their first weeks together, so there is no step.
+ */
+export function joinDaily(older, recent) {
+  const a = older.filter((b) => !isWeekend(b.time)), b = recent.filter((x) => !isWeekend(x.time));
+  if (!b.length) return a;
+  const at = new Map(a.map((x) => [x.time, x.close]));
+  const r = b.filter((x) => at.get(x.time) > 0).slice(0, 20).map((x) => x.close / at.get(x.time));
+  return [...scaleBars(a.filter((x) => x.time < b[0].time), r.length ? median(r) : 1), ...b];
+}
 
 /**
  * Binance 24h ticker (spot or futures) -> watchlist quote. The change is over the last 24 hours.
@@ -118,7 +195,8 @@ export const parseCoinbase = (rows) =>
   rows.map((r) => ({ time: r[0], open: r[3], high: r[2], low: r[1], close: r[4], volume: r[5] })).sort((a, b) => a.time - b.time);
 
 // ---------- Yahoo (delayed futures for gold, silver, oil, DXY; daily history) ----------
-export const YAHOO_NATIVE = { "1m": ["1m", "7d"], "5m": ["5m", "60d"], "15m": ["15m", "60d"], "1h": ["60m", "730d"], "1D": ["1d", "10y"], "1W": ["1wk", "max"] };
+// no weekly: over the whole history Yahoo answers a weekly request with monthly candles, so weeks are built from days
+export const YAHOO_NATIVE = { "1m": ["1m", "7d"], "5m": ["5m", "60d"], "15m": ["15m", "60d"], "1h": ["60m", "730d"], "1D": ["1d", "10y"] };
 
 /** Yahoo v8 chart JSON -> bars. Daily bars are pinned to UTC midnight of the exchange date. */
 export function parseYahoo(j, daily) {
