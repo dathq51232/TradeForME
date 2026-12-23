@@ -3,9 +3,11 @@
 // (ATR, widened when volume spikes) and placed on the chart's own levels (key closes, earlier swing highs / lows), and
 // is then followed bar by bar: one position at a time, a third off at each target, the stop to entry after TP1 and to
 // TP1 after TP2. Everything is causal: a signal only uses bars up to the one that confirms it.
+// A second way in, mode "early", enters at the close of the divergence's last candle, before the RSI pivot is confirmed
+// (see earlyDivergences): the stop past the first pivot, one target at EARLY_RR.
 // Pure functions over bars { time, open, high, low, close, volume }. A reading aid, not a recommendation.
 import { atr as atrSeries, ema as emaOf, rsiOf } from "./indicators.js";
-import { divergences } from "./rsi-tools.js";
+import { DIVERGENCE_NAMES, divergences, seriesPivots } from "./rsi-tools.js";
 import { closeLevels } from "./patterns.js";
 
 const finite = (v) => typeof v === "number" && Number.isFinite(v);
@@ -16,19 +18,22 @@ export const WIDE_ATR = 3;
 export const SCALP_NAMES = { buy: "Hội tụ ẩn · Mua", sell: "Phân kỳ ẩn · Bán" };
 export const SCALP_STATUS = {
   pending: "Chờ khớp lệnh chờ", open: "Đang chạy", tp1: "Chạm TP1 rồi về hoà", tp2: "Chạm TP2, phần còn lại chốt ở TP1",
-  tp3: "Chạm đủ TP3", sl: "Dừng lỗ", cancelled: "Huỷ (không khớp)", timeout: "Hết giờ, đóng theo giá",
+  tp3: "Chạm đủ TP3", tp: "Chạm TP", sl: "Dừng lỗ", cancelled: "Huỷ (không khớp)", timeout: "Hết giờ, đóng theo giá",
   lost: "Không rõ kết quả (trang đóng quá lâu)",
 };
 /** Bars a chart needs before a signal is taken: without EMA200 the trend filter lets everything through, and RSI and
  * ATR still carry the first bar of the window, so such a signal comes and goes as the window moves. */
 export const SCALP_WARMUP = 200;
-const DEFAULTS = { rsiLength: 14, left: 5, right: 3, minGap: 5, maxGap: 60, minDiff: 1, trend: "ema", main: null, expiry: 6, maxHold: 96, maxRiskAtr: 3, warmup: 0, forming: false };
+/** Mode "early": the one target, in R. */
+export const EARLY_RR = 3.5;
+const DEFAULTS = { mode: "confirm", rsiLength: 14, left: 5, right: 3, minGap: 5, maxGap: 60, minDiff: 1, trend: "ema", main: null, expiry: 6, maxHold: 96, maxRiskAtr: 3, warmup: 0, forming: false };
 
 /**
  * @param {object[]} bars
- * @param {{ rsiLength?: number, left?: number, right?: number, minGap?: number, maxGap?: number, minDiff?: number,
+ * @param {{ mode?: "confirm"|"early", rsiLength?: number, left?: number, right?: number, minGap?: number, maxGap?: number, minDiff?: number,
  *   trend?: "ema"|"main"|"off", main?: (string|null)[], expiry?: number, maxHold?: number, maxRiskAtr?: number,
  *   warmup?: number, forming?: boolean }} [opts]
+ *   mode: "confirm" waits for the pivot, "early" enters on the pivot candle itself (`right` then only confirms the first pivot);
  *   left/right: RSI pivot bars each side (a signal is known `right` bars after the divergence ends); trend "ema" keeps
  *   buys with EMA50 over EMA200 and sells under it, "main" uses `main` (the higher timeframe's trend per bar);
  *   expiry: bars a limit entry waits; maxHold: bars a trade may last; maxRiskAtr: wider stops are skipped (Infinity
@@ -56,15 +61,42 @@ export function hiddenDivScalp(bars, opts = {}) {
   return out;
 }
 
+/**
+ * Hidden divergences read at the close of their second pivot's candle, when the RSI beats the `left` bars before it but
+ * nobody knows yet whether the next ones go further (about two in three do). The candle runs into the pivot: up for a
+ * sell, down for a buy. The first pivot is the latest one already confirmed. Same shape as divergences().
+ */
+function earlyDivergences(bars, rsi, { left, right, minGap, maxGap, minDiff }) {
+  const pivots = seriesPivots(rsi, left, right), out = [];
+  for (const kind of ["H", "L"]) {
+    const g = kind === "H" ? 1 : -1, pts = pivots.filter((p) => p.kind === kind);
+    const price = (i) => (g > 0 ? bars[i].high : bars[i].low);
+    let k = -1;
+    for (let i = left; i < bars.length; i++) {
+      while (k + 1 < pts.length && pts[k + 1].i + right <= i) k++;
+      const a = pts[k];
+      if (!a || i - a.i < minGap || i - a.i > maxGap) continue;
+      if (g * (rsi[i] - a.v) < minDiff || g * (price(i) - price(a.i)) >= 0 || g * (bars[i].close - bars[i].open) <= 0) continue;
+      let beats = true;
+      for (let m = 1; m <= left && beats; m++) if (!(g * (rsi[i] - rsi[i - m]) > 0)) beats = false;
+      if (!beats) continue;
+      const type = g > 0 ? "hiddenBear" : "hiddenBull";
+      out.push({ kind: type, name: DIVERGENCE_NAMES[type], i1: a.i, i2: i, p1: price(a.i), p2: price(i), r1: a.v, r2: rsi[i], confirmed: i });
+    }
+  }
+  return out;
+}
+
 /** The hidden divergences of `bars` by the bar that confirms them, and `trade(d)`: the trade one gives, or null. */
-function reader(bars, { rsiLength, left, right, minGap, maxGap, minDiff, trend, main, maxRiskAtr }) {
+function reader(bars, { mode, rsiLength, left, right, minGap, maxGap, minDiff, trend, main, maxRiskAtr }) {
   const n = bars.length;
   if (n < 60) return null;
   const closes = bars.map((b) => b.close);
   const rsi = rsiOf(closes, rsiLength);
   const atr = atrSeries(bars);
   const e50 = emaOf(closes, 50), e200 = emaOf(closes, 200);
-  const divs = divergences(bars, rsi, { left, right, minGap, maxGap, minDiff, hidden: true })
+  const early = mode === "early";
+  const divs = (early ? earlyDivergences(bars, rsi, { left, right, minGap, maxGap, minDiff }) : divergences(bars, rsi, { left, right, minGap, maxGap, minDiff, hidden: true }))
     .filter((d) => d.kind === "hiddenBull" || d.kind === "hiddenBear")
     .sort((a, b) => a.confirmed - b.confirmed);
   const trade = (d) => {
@@ -94,6 +126,21 @@ function reader(bars, { rsiLength, left, right, minGap, maxGap, minDiff, trend, 
         : `${d.name} (RSI): giá đỉnh sau thấp hơn đỉnh trước, RSI đỉnh sau cao hơn (${d.r1.toFixed(0)} → ${d.r2.toFixed(0)}): lực mua yếu, xu hướng giảm tiếp diễn`,
       trendNote,
     ];
+    const base = { dir, name: dir > 0 ? SCALP_NAMES.buy : SCALP_NAMES.sell, i1: d.i1, i2: d.i2, p1: d.p1, p2: d.p2, r1: d.r1, r2: d.r2,
+      divTime: bars[d.i2].time, time1: bars[d.i1].time, trend: tr, trendNote, i: s, time: bars[s].time, atr: a, volRatio, reasons,
+      exitTime: null, hits: 0, r: null,
+      // where following it stands: the last closed bar read, bars waited for the fill and held since, R banked so far
+      walk: { at: bars[s].time, wait: 0, held: 0, done: 0 } };
+    if (early) {
+      // past the first pivot the divergence is no longer one, so the stop goes there; past the second, still so close
+      // that the usual overshoot of a pivot not confirmed yet would take it out
+      const entry = bars[s].close, sl = d.p1 - dir * 0.15 * a, risk = dir * (entry - sl);
+      if (risk < 0.3 * a || risk > maxRiskAtr * a) return null;
+      reasons.push(`Vào sớm: vào ngay khi nến ${dir > 0 ? "đáy" : "đỉnh"} đóng, ${dir > 0 ? "đáy" : "đỉnh"} RSI chưa được xác nhận (khoảng 2/3 số lần RSI còn đi tiếp)`,
+        `SL qua ${dir > 0 ? "đáy" : "đỉnh"} thứ nhất của phân kỳ (${d.p1.toFixed(2)}), một TP ở ${EARLY_RR}R`);
+      if (risk > WIDE_ATR * a) reasons.push(`SL xa ${(risk / a).toFixed(1)} ATR: giữ lệnh, giảm khối lượng theo % vốn`);
+      return { ...base, early: true, entryType: "market", entry, sl, tps: [entry + dir * EARLY_RR * risk], tpSource: ["R"], risk, status: "open", fillTime: bars[s].time };
+    }
     // the stop sits past the divergence's extreme, with more room when volume (and so the swing) is bigger
     const sl = d.p2 - dir * (0.15 + 0.1 * kv) * a;
     // a volume spike leaves a wide bar: wait for a pullback (limit) instead of chasing its close
@@ -137,18 +184,15 @@ function reader(bars, { rsiLength, left, right, minGap, maxGap, minDiff, trend, 
     }
 
     const market = entryType === "market";
-    return { dir, name: dir > 0 ? SCALP_NAMES.buy : SCALP_NAMES.sell, i1: d.i1, i2: d.i2, p1: d.p1, p2: d.p2, r1: d.r1, r2: d.r2,
-      divTime: bars[d.i2].time, time1: bars[d.i1].time, trend: tr, trendNote, i: s, time: bars[s].time, entryType, entry, sl: stop, tps, tpSource: src, atr: a, volRatio, risk, reasons,
-      status: market ? "open" : "pending", fillTime: market ? bars[s].time : null, exitTime: null, hits: 0, r: null,
-      // where following it stands: the last closed bar read, bars waited for the fill and held since, R banked so far
-      walk: { at: bars[s].time, wait: 0, held: 0, done: 0 } };
+    return { ...base, entryType, entry, sl: stop, tps, tpSource: src, risk,
+      status: market ? "open" : "pending", fillTime: market ? bars[s].time : null };
   };
   return { divs, trade };
 }
 
 /** One more bar for a waiting or running trade; true when it ends on it. `live`: the bar is still forming (no close yet). */
 function step(t, b, { expiry, maxHold }, live = false) {
-  const dir = t.dir, w = t.walk;
+  const dir = t.dir, w = t.walk, n = t.tps.length;     // an equal part off at each target
   if (t.status === "pending") {
     w.wait++;
     const touched = w.wait <= expiry && (dir > 0 ? b.low <= t.entry : b.high >= t.entry);
@@ -162,18 +206,18 @@ function step(t, b, { expiry, maxHold }, live = false) {
   const R = (p) => (dir * (p - t.entry)) / t.risk;
   const stop = () => (t.hits === 0 ? t.sl : t.hits === 1 ? t.entry : t.tps[t.hits - 2]);
   if (dir > 0 ? b.low <= stop() : b.high >= stop()) {     // the stop first when a bar touches both
-    t.r = w.done + ((3 - t.hits) / 3) * R(stop());
+    t.r = w.done + ((n - t.hits) / n) * R(stop());
     t.status = t.hits === 0 ? "sl" : t.hits === 1 ? "tp1" : "tp2";
     t.exitTime = b.time;
     return true;
   }
-  while (t.hits < 3 && (dir > 0 ? b.high >= t.tps[t.hits] : b.low <= t.tps[t.hits])) {
-    w.done += R(t.tps[t.hits]) / 3;
+  while (t.hits < n && (dir > 0 ? b.high >= t.tps[t.hits] : b.low <= t.tps[t.hits])) {
+    w.done += R(t.tps[t.hits]) / n;
     t.hits++;
   }
-  if (t.hits === 3) { t.r = w.done; t.status = "tp3"; t.exitTime = b.time; return true; }
+  if (t.hits === n) { t.r = w.done; t.status = n === 1 ? "tp" : "tp3"; t.exitTime = b.time; return true; }
   if (!live && w.held >= maxHold) {
-    t.r = w.done + ((3 - t.hits) / 3) * R(b.close);
+    t.r = w.done + ((n - t.hits) / n) * R(b.close);
     t.status = "timeout"; t.exitTime = b.time;
     return true;
   }

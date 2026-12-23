@@ -12,7 +12,7 @@ export const DEFAULT_LAYOUT: LayoutState = {
   indicators: [{ uid: "ema20", id: "ema", params: { length: 20, source: "close" } }, { uid: "rsi", id: "rsi", params: {} }],
   overlays: { trades: true, events: true },
   view: { type: "candles", scale: "normal", magnet: false, style: DEFAULT_STYLE, htf: null, htfOpacity: 1 },
-  auto: { chart: true, wedges: true, rejects: true, rejectMa: 200, rejectTrend: true, scalp: true, scalpTrend: "ema", scalpRight: 3, scalpPanels: true, candles: true, levels: true, periods: false, sessions: true, elliott: true, structure: true, dimCoin: true, waveUpOnly: false, waveColor: "#e879f9", depth: 5, styles: {} },
+  auto: { chart: true, wedges: true, rejects: true, rejectMa: 200, rejectTrend: true, scalp: true, scalpTrend: "ema", scalpMode: "confirm", scalpRight: 3, scalpPanels: true, candles: true, levels: true, periods: false, sessions: true, elliott: true, structure: true, dimCoin: true, waveUpOnly: false, waveColor: "#e879f9", depth: 5, styles: {} },
   split: null,
 };
 const CHART_TYPES = new Set(["candles", "hollow", "heikin", "bars", "line", "area"]);
@@ -61,6 +61,7 @@ export function cleanLayout(raw: unknown): LayoutState {
       rejectTrend: s.auto?.rejectTrend !== false,
       scalp: typeof s.auto?.scalp === "boolean" ? s.auto.scalp : DEFAULT_LAYOUT.auto.scalp,
       scalpTrend: s.auto?.scalpTrend === "main" || s.auto?.scalpTrend === "off" ? s.auto.scalpTrend : "ema",
+      scalpMode: s.auto?.scalpMode === "early" ? "early" : "confirm",
       scalpRight: [2, 3, 5].includes(Number(s.auto?.scalpRight)) ? Number(s.auto?.scalpRight) : DEFAULT_LAYOUT.auto.scalpRight,
       scalpPanels: s.auto?.scalpPanels !== false,
       rejectMa: [50, 100, 200].includes(Number(s.auto?.rejectMa)) ? Number(s.auto?.rejectMa) : DEFAULT_LAYOUT.auto.rejectMa,

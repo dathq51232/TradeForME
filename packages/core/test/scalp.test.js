@@ -134,3 +134,46 @@ test("the RSI indicator draws a divergence only once the candle that confirms it
   assert.equal(names(d.confirmed + 1), 0, "its candle is still the last one");
   assert.equal(names(d.confirmed + 2), 1, "the next candle has opened");
 });
+
+test("early entry: in at the close of the pivot candle, stop past the first pivot, one target at 3.5R", () => {
+  const bars = load("xau-15m.json");
+  const all = hiddenDivScalp(bars, { mode: "early", warmup: SCALP_WARMUP });
+  // 22/12 15:45 (UTC+7), gold: the high of 12:45 is the first pivot, the target is reached at 20:00
+  const at = Date.UTC(2026, 11, 22, 8, 45) / 1000;
+  const t = all.find((x) => x.time === at);
+  assert.ok(t, "the sell of 22/12 15:45");
+  assert.equal(t.dir, -1);
+  assert.equal(t.entry, bars[t.i].close);
+  assert.equal(t.p1, 3614.39);
+  assert.ok(Math.abs(t.sl - (t.p1 + 0.15 * t.atr)) < 1e-9);
+  assert.equal(t.status, "tp");
+  assert.ok(Math.abs(t.r - 3.5) < 1e-9);
+  assert.equal(t.exitTime, Date.UTC(2026, 11, 22, 13, 0) / 1000);
+  // waiting for the pivot takes the same divergence three candles later
+  assert.ok(hiddenDivScalp(bars, { warmup: SCALP_WARMUP }).some((x) => x.divTime === at && x.time === at + 45 * 60));
+  for (const f of ["btc-1d.json", "xau-15m.json"]) {
+    const bs = load(f), ts = hiddenDivScalp(bs, { mode: "early", trend: "off", maxRiskAtr: Infinity, warmup: 60 });
+    assert.ok(ts.length > 3, `${f}: ${ts.length}`);
+    for (const x of ts) {
+      assert.equal(x.i, x.i2);
+      assert.ok(x.dir * (x.entry - x.sl) > 0 && (x.dir > 0 ? x.sl < x.p1 : x.sl > x.p1));
+      assert.ok(x.dir * (bs[x.i].close - bs[x.i].open) < 0, "the candle runs into the pivot");
+      assert.equal(x.tps.length, 1);
+      if (x.status === "sl") assert.ok(Math.abs(x.r + 1) < 1e-9);
+      // known on its own candle: the bars after it change nothing
+      const own = hiddenDivScalp(bs.slice(0, x.i + 1), { mode: "early", trend: "off", maxRiskAtr: Infinity, warmup: 60 }).at(-1);
+      assert.deepEqual([own.time, own.entry, own.sl, own.tps, own.status], [x.time, x.entry, x.sl, x.tps, "open"]);
+    }
+  }
+});
+
+test("early entry in the scalp book: taken when its candle closes, never while it forms", () => {
+  const bars = load("xau-15m.json"), opts = { mode: "early" };
+  const at = Date.UTC(2026, 11, 22, 8, 45) / 1000, i = bars.findIndex((b) => b.time === at);
+  const before = scalpBook(bars.slice(0, i + 1), null, opts);
+  assert.ok(!before.trades.some((t) => t.time === at), "the pivot candle is still forming");
+  const after = scalpBook(bars.slice(0, i + 2), before.book, opts);
+  assert.equal(after.trades.at(-1).time, at);
+  const done = scalpBook(bars, JSON.parse(JSON.stringify(after.book)), opts).trades.find((t) => t.time === at);
+  assert.deepEqual([done.entry, done.sl, done.status], [after.trades.at(-1).entry, after.trades.at(-1).sl, "tp"]);
+});

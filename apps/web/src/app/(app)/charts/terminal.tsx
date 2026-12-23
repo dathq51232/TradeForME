@@ -24,7 +24,7 @@ import { TEMPLATE_PREFIX, cleanTemplate, type ChartTemplate, type TemplateState 
 import { PriceChart, crossStore, rangeStore, type ActiveIndicator, type CrossStore, type HoverLine, type Bar, type ChartHandle, type ChartStyle, type ChartType, type PriceLineSpec, type ScaleMode, type TimedMarker, type Tool } from "./price-chart";
 import { CHART_TEMPLATES, WAVE_COLORS, layerStyleOf, zoneStyleOf, type ZoneStyle, PRICE_LINE_DEFAULT, type LayerKey, type LayerStyle, type LayerDash, type LineDash, type OutputStyle, NO_AUTO, SHAPE_LABEL, SHAPE_POINTS, bgFamily, isTemplate, type AutoDraw, type ChartEvent, type Shape } from "./chart-overlay";
 import { elliottWaves } from "@qt/core/elliott";
-import { positionSize, scalpStats, SCALP_STATUS, WIDE_ATR, type ScalpTrade } from "@qt/core/scalp";
+import { EARLY_RR, positionSize, scalpStats, SCALP_STATUS, WIDE_ATR, type ScalpMode, type ScalpTrade } from "@qt/core/scalp";
 import { contractOf, sizingOn, useRiskSettings, type RiskSettings } from "@/lib/risk-settings";
 import { RiskForm, ScalpBoard } from "./scalp-board";
 import { useScalpBook } from "./scalp-book";
@@ -38,7 +38,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; /** draw fainter the layers whose signals did no better than a coin on the open timeframe */ dimCoin: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; /** wait for the RSI pivot, or enter on its candle */ scalpMode: ScalpMode; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; /** draw fainter the layers whose signals did no better than a coin on the open timeframe */ dimCoin: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -87,7 +87,7 @@ const CANDLE_PRESETS = [
   { label: "Xanh dương / Cam", up: "#4f8cff", down: "#f5a142" },
   { label: "Xám / Đen", up: "#9aa4b2", down: "#000000" },
 ];
-const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "scalpTrend" | "scalpRight" | "scalpPanels" | "dimCoin" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
+const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "scalpTrend" | "scalpMode" | "scalpRight" | "scalpPanels" | "dimCoin" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
   { key: "chart", label: "Mô hình giá", hint: "Tam giác tăng/giảm/cân, tam giác mở rộng (tam giác ngược), nêm, hai đỉnh/hai đáy, vai đầu vai" },
   { key: "wedges", label: "Nêm nhỏ tiếp diễn (báo sớm)", hint: "Sau một nhịp mạnh, giá hồi trong nêm hẹp dần; chấm điểm 0–100 (key level/EMA21, khối lượng, biên độ, RSI) và báo Sẵn sàng trước khi phá" },
   { key: "rejects", label: "Nến đảo chiều tại EMA (Nhấn chìm / Sao Hôm – Sao Mai) + checklist hợp lưu", hint: "Bán: giá hồi lên chạm/xuyên EMA chậm rồi 1) Nhấn chìm giảm: nến tăng, tiếp theo nến giảm thân dài đóng dưới giá mở nến tăng; hoặc 2) Sao Hôm: nến tăng, nến thân nhỏ râu trên dài, rồi nến giảm thân dài đóng dưới nửa thân nến tăng. Mua ngược lại (Nhấn chìm tăng, Sao Mai). Phủ nền đúng các nến của mô hình, chấm điểm 0–100 và checklist 4 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200, volume tăng đột biến" },
@@ -205,6 +205,8 @@ const money = (v: number) => `${v < 0 ? "−" : v > 0 ? "+" : ""}$${Math.abs(v).
 
 /** The timeframe a trade was taken on. */
 const TfTag = ({ label }: { label: string }) => <span className="rounded bg-accent/15 px-1 font-sans text-[10px] font-medium text-accent" title={`Vào lệnh trên khung ${label}`}>{label}</span>;
+/** Marks a trade entered on the pivot candle, before the divergence was confirmed. */
+const EarlyTag = ({ short = false }: { short?: boolean }) => <span className="rounded border border-warn/50 px-1 font-sans text-[10px] font-normal text-warn" title="Vào ngay khi nến đỉnh/đáy đóng, trước khi RSI xác nhận">{short ? "vào sớm" : "vào sớm · chưa xác nhận"}</span>;
 /** The latest trade's numbers: entry, SL, TP1-3, the volume for the account, and why it was taken. */
 function ScalpSignal({ t, tfLabel, digits, symbol, risk }: { t: ScalpTrade; tfLabel: string; digits: number; symbol: string; risk: RiskSettings }) {
   const pts = (a: number, b: number) => fmt(Math.abs(a - b), digits);
@@ -217,7 +219,7 @@ function ScalpSignal({ t, tfLabel, digits, symbol, risk }: { t: ScalpTrade; tfLa
     <div className="grid gap-x-4 gap-y-1 border-t border-border px-2 py-1.5 font-mono @2xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
       <div className="grid content-start gap-0.5">
       <div className="flex justify-between">
-        <span className={`font-sans font-medium ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲" : "▼"} {t.name} <TfTag label={tfLabel} /></span>
+        <span className={`font-sans font-medium ${t.dir > 0 ? "text-up" : "text-down"}`}>{t.dir > 0 ? "▲" : "▼"} {t.name} <TfTag label={tfLabel} />{t.early && <> <EarlyTag short /></>}</span>
         <span className={live ? "text-accent" : "text-muted"}>{live ? SCALP_STATUS[t.status] : fmtR(t.r)}</span>
       </div>
       <div className="flex justify-between"><span className="text-muted">Tín hiệu</span><span>{new Date(t.time * 1000).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}</span></div>
@@ -225,7 +227,7 @@ function ScalpSignal({ t, tfLabel, digits, symbol, risk }: { t: ScalpTrade; tfLa
       <div className="flex justify-between text-down"><span>SL{wide ? <span className="ml-1 text-warn">xa {(t.risk / t.atr).toFixed(1)} ATR</span> : null}</span><span>{fmt(t.sl, digits)} <span className="text-muted">−{pts(t.sl, t.entry)}</span></span></div>
       {t.tps.map((p, k) => (
         <div key={k} className="flex justify-between gap-2 text-up" title={`Mục tiêu từ ${SRC[t.tpSource[k]]}`}>
-          <span>TP{k + 1}{k < t.hits ? " ✓" : ""} <span className="text-muted">{SRC[t.tpSource[k]]}</span></span>
+          <span>TP{t.tps.length > 1 ? k + 1 : ""}{k < t.hits ? " ✓" : ""} <span className="text-muted">{SRC[t.tpSource[k]]}</span></span>
           <span>{fmt(p, digits)} <span className="text-muted">+{pts(p, t.entry)} · {(Math.abs(p - t.entry) / t.risk).toFixed(1)}R</span></span>
         </div>
       ))}
@@ -242,7 +244,9 @@ function ScalpSignal({ t, tfLabel, digits, symbol, risk }: { t: ScalpTrade; tfLa
       </div>
       <div className="grid content-start gap-1 border-t border-border pt-1 @2xl:border-l @2xl:border-t-0 @2xl:pl-4 @2xl:pt-0">
         <ScalpReasons t={t} digits={digits} />
-        <div className="whitespace-normal font-sans text-[10px] text-muted">Giá vào, SL và TP chốt khi nến xác nhận đóng, từ đó không đổi nữa. Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị.</div>
+        <div className="whitespace-normal font-sans text-[10px] text-muted">{t.early
+          ? "Giá vào, SL và TP chốt khi nến đỉnh/đáy đóng, từ đó không đổi nữa. Đóng cả lệnh ở TP hoặc SL. Khoảng 3 trong 4 lệnh kiểu này không tới TP. Không phải khuyến nghị."
+          : "Giá vào, SL và TP chốt khi nến xác nhận đóng, từ đó không đổi nữa. Chốt 1/3 mỗi TP, dời SL về hoà sau TP1. Không phải khuyến nghị."}</div>
       </div>
     </div>
   );
@@ -303,13 +307,19 @@ function ScalpHistory({ trades, tfLabel, digits, symbol, risk }: { trades: Scalp
   );
 }
 
+/** The two ways into a hidden-divergence scalp; each keeps its own trades and history. */
+const SCALP_MODES: { id: ScalpMode; label: string; hint: string }[] = [
+  { id: "confirm", label: "Chờ xác nhận", hint: "Vào khi đỉnh/đáy RSI đã được xác nhận bằng vài nến sau đó; SL qua đỉnh/đáy thứ hai, 3 TP" },
+  { id: "early", label: "Vào sớm", hint: `Vào ngay khi nến đỉnh/đáy đóng, chưa xác nhận; SL qua đỉnh/đáy thứ nhất, một TP ${EARLY_RR}R. Giá vào tốt hơn nhưng nhiều tín hiệu giả hơn` },
+];
 type ScalpTab = "signal" | "history" | "board" | "risk";
 /**
  * The hidden-divergence scalp in one panel: the latest signal, the trade history, the month on every timeframe, and
  * the account (balance, % risk) the volumes are sized on. Folds. `floating` lays it over the chart's lower left.
  */
-function ScalpPanel({ trades, tfLabel, digits, floating, symbol, trend, right }: {
+function ScalpPanel({ trades, tfLabel, digits, floating, symbol, trend, right, mode, onMode }: {
   trades: ScalpTrade[]; /** the timeframe the trades were taken on */ tfLabel: string; digits: number; floating: boolean; symbol: string; trend: AutoSettings["scalpTrend"]; right: number;
+  mode: ScalpMode; onMode: (m: ScalpMode) => void;
 }) {
   const [open, setOpen] = useState(true);
   const [tab, setTab] = useState<ScalpTab>("signal");
@@ -318,8 +328,14 @@ function ScalpPanel({ trades, tfLabel, digits, floating, symbol, trend, right }:
   const TABS: [ScalpTab, string][] = [["signal", "Tín hiệu"], ["history", "Lịch sử"], ["board", "Đa khung"], ["risk", sizingOn(risk) ? `Vốn $${risk.balance.toLocaleString("en-US")} · ${risk.riskPct}%` : "⚙ Nhập vốn"]];
   return (
     <div className={`${PANEL_BOX} @container ${floating ? "absolute left-2 top-[46%] z-10 w-96" : "w-full"}`}>
-      <div className="flex items-center gap-1 px-2 py-1">
+      <div className="flex flex-wrap items-center gap-1 px-2 py-1">
         <button onClick={() => setOpen((o) => !o)} className="font-medium">Scalp phân kỳ ẩn {open ? "▾" : "▸"}</button>
+        <span className="flex rounded border border-border" role="group" aria-label="Kiểu vào lệnh">
+          {SCALP_MODES.map((m) => (
+            <button key={m.id} onClick={() => onMode(m.id)} aria-pressed={mode === m.id} title={m.hint}
+              className={`px-1.5 py-0.5 ${mode === m.id ? (m.id === "early" ? "bg-warn/15 text-warn" : "bg-accent/20 text-accent") : "text-muted hover:text-foreground"}`}>{m.label}</button>
+          ))}
+        </span>
         <div className="ml-auto flex flex-wrap justify-end gap-0.5">
           {TABS.map(([k, label]) => (
             <button key={k} onClick={() => { setTab(k); setOpen(true); }}
@@ -330,7 +346,7 @@ function ScalpPanel({ trades, tfLabel, digits, floating, symbol, trend, right }:
       {open && tab === "signal" && (t ? <ScalpSignal t={t} tfLabel={tfLabel} digits={digits} symbol={symbol} risk={risk} />
         : <p className="border-t border-border px-2 py-1.5 text-muted">Chưa có tín hiệu trên khung này.</p>)}
       {open && tab === "history" && <ScalpHistory trades={trades} tfLabel={tfLabel} digits={digits} symbol={symbol} risk={risk} />}
-      {open && tab === "board" && <ScalpBoard symbol={symbol} trend={trend} right={right} />}
+      {open && tab === "board" && <ScalpBoard symbol={symbol} trend={trend} right={right} mode={mode} />}
       {open && tab === "risk" && <RiskForm symbol={symbol} />}
     </div>
   );
@@ -413,13 +429,14 @@ function ScalpReasons({ t, digits }: { t: ScalpTrade; digits: number }) {
           {t.trend === "with" ? "Thuận xu hướng" : t.trend === "against" ? "Ngược xu hướng" : "Không rõ xu hướng"}
         </span>
         <span className="text-muted">{t.dir > 0 ? "Hội tụ ẩn" : "Phân kỳ ẩn"}</span>
+        {t.early && <EarlyTag />}
       </div>
       <ul className="list-disc pl-4 text-muted">
         {t.reasons.map((r) => <li key={r}>{r}</li>)}
       </ul>
       <div className="font-mono">
         Vào {fmt(t.entry, digits)}{t.entryType === "limit" ? " (chờ)" : ""} · <span className="text-down">SL {fmt(t.sl, digits)}</span>
-        {t.tps.map((p, k) => <span key={k} className="text-up"> · TP{k + 1} {fmt(p, digits)}</span>)}
+        {t.tps.map((p, k) => <span key={k} className="text-up"> · TP{t.tps.length > 1 ? k + 1 : ""} {fmt(p, digits)}</span>)}
       </div>
     </div>
   );
@@ -1284,9 +1301,10 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const scalpBars = rawBars ?? NO_BARS;
   const scalpFound = useScalpBook({
     // perpetual prices that could not be converted to USD are another price series
-    bookKey: [symbol, tf, data?.source ?? "", (data?.factor ?? 1) === 1 ? "" : "usd", auto.scalpTrend, auto.scalpRight, sized ? "sized" : "3atr"].join("|"),
+    bookKey: [symbol, tf, data?.source ?? "", (data?.factor ?? 1) === 1 ? "" : "usd", auto.scalpTrend, auto.scalpMode === "early" ? "early" : auto.scalpRight, sized ? "sized" : "3atr"].join("|"),
     bars: scalpBars, ready: auto.scalp && !loading && !data?.error && (auto.scalpTrend !== "main" || !trendTf || !!trendBars),
-    right: auto.scalpRight, trend: auto.scalpTrend, main: scalpMain, maxRiskAtr: sized ? Infinity : 3,
+    // early entries only need the first pivot confirmed: 3 bars, as measured
+    mode: auto.scalpMode, right: auto.scalpMode === "early" ? 3 : auto.scalpRight, trend: auto.scalpTrend, main: scalpMain, maxRiskAtr: sized ? Infinity : 3,
   });
   const found = useMemo(() => {
     const bs = rawBars ?? [];
@@ -1383,7 +1401,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
     ...tradeLines,
     { price: scalpLive.entry, color: COLORS.muted, title: `Scalp ${tfInfo.label} ${scalpLive.dir > 0 ? "Mua" : "Bán"}${scalpLive.status === "pending" ? " (chờ)" : ""}`, dashed: scalpLive.status === "pending" },
     { price: scalpLive.sl, color: COLORS.down, title: "SL scalp" },
-    ...scalpLive.tps.map((p, k) => ({ price: p, color: COLORS.up, title: `TP${k + 1}`, dashed: k >= scalpLive.hits })),
+    ...scalpLive.tps.map((p, k) => ({ price: p, color: COLORS.up, title: scalpLive.tps.length > 1 ? `TP${k + 1}` : "TP", dashed: k >= scalpLive.hits })),
   ], [tradeLines, scalpLive, indHidden, tfInfo.label]);
   const chartMarkers = useMemo<TimedMarker[]>(() => [
     ...tradeMarkers,
@@ -1494,7 +1512,8 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
     if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, "", dockMode === "side" ? null : 240)] : [];
     if (!scalpOn) return [];
-    return [<ScalpPanel key={p.id} trades={found.scalp} tfLabel={tfInfo.label} digits={info.digits} floating={dockMode === "float"} symbol={symbol} trend={auto.scalpTrend} right={auto.scalpRight} />];
+    return [<ScalpPanel key={p.id} trades={found.scalp} tfLabel={tfInfo.label} digits={info.digits} floating={dockMode === "float"} symbol={symbol} trend={auto.scalpTrend} right={auto.scalpRight}
+      mode={auto.scalpMode} onMode={(m) => setAuto((a) => ({ ...a, scalpMode: m }))} />];
   });
   const rsiOwnSide = rsiMode === "own" && dockMode === "side";
   // side columns keep their saved width but never take the chart's place on a narrower screen
@@ -1833,12 +1852,18 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
                         <option value="off">Không lọc</option>
                       </select>
                     </label>
-                    <label className="flex items-center justify-between gap-2" title="Số nến sau đỉnh/đáy RSI để xác nhận: ít thì vào sớm hơn nhưng dễ bị vẽ lại; chỉ báo RSI mặc định dùng 5">
+                    <label className="flex items-center justify-between gap-2" title={SCALP_MODES.map((m) => `${m.label}: ${m.hint}`).join("\n")}>
+                      <span className="text-muted">Kiểu vào lệnh</span>
+                      <select value={auto.scalpMode} onChange={(e) => setAuto((a) => ({ ...a, scalpMode: e.target.value as ScalpMode }))}>
+                        {SCALP_MODES.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                      </select>
+                    </label>
+                    {auto.scalpMode === "confirm" && <label className="flex items-center justify-between gap-2" title="Số nến sau đỉnh/đáy RSI để xác nhận: ít thì vào sớm hơn nhưng dễ bị vẽ lại; chỉ báo RSI mặc định dùng 5">
                       <span className="text-muted">Xác nhận sau</span>
                       <select value={auto.scalpRight} onChange={(e) => setAuto((a) => ({ ...a, scalpRight: Number(e.target.value) }))}>
                         {[2, 3, 5].map((n) => <option key={n} value={n}>{n} nến</option>)}
                       </select>
-                    </label>
+                    </label>}
                     <label className="flex cursor-pointer items-center gap-2">
                       <input type="checkbox" checked={auto.scalpPanels} onChange={(e) => setAuto((a) => ({ ...a, scalpPanels: e.target.checked }))} />
                       <span>Hiện bảng thông số lệnh và lịch sử lệnh trong ngày</span>

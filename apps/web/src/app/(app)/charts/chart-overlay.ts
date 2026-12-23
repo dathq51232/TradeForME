@@ -707,7 +707,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.strokeStyle = COLOR.up;
         ctx.setLineDash(k < t.hits ? [] : [3, 3]);
         ctx.beginPath(); ctx.moveTo(xa, y); ctx.lineTo(x2, y); ctx.stroke();
-        if (t.live && this.patternText) { ctx.fillStyle = COLOR.up; ctx.fillText(`TP${k + 1}${k < t.hits ? " ✓" : ""}`, x2 + 3, y + 3); }
+        if (t.live && this.patternText) { ctx.fillStyle = COLOR.up; ctx.fillText(`TP${t.tps.length > 1 ? k + 1 : ""}${k < t.hits ? " ✓" : ""}`, x2 + 3, y + 3); }
       });
       ctx.setLineDash([]);
       ctx.strokeStyle = COLOR.text; ctx.beginPath(); ctx.moveTo(xa, ye); ctx.lineTo(x2, ye); ctx.stroke();
