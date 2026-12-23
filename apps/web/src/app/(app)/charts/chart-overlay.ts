@@ -566,10 +566,9 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
       }
       const at = this.xy(pat.label);
-      // a structure break is a signal, not a drawing: its label shows even with pattern labels switched off
-      // (it ends at the break bar, on the side of the level the candles before the break were not: under a broken low,
+      // (a structure break's label ends at the break bar, on the side of the level the candles before the break were not: under a broken low,
       // over a broken high; the bars from the break on are on the other side of the bar, so it covers none of them)
-      if (at && pat.layer === "structure") {
+      if (at && this.patternText && pat.layer === "structure") {
         const text = `${pat.name} · ${pat.status}`, w = ctx.measureText(text).width + 8;
         breaks.push({ text, x: Math.max(2, at.x - w - 6), y: pat.bias < 0 ? at.y + 14 : at.y - 6, w, color });
       }

@@ -19,7 +19,8 @@ export type BriefChecklist = { title: string; bias: number; items: ConfluenceIte
 // around the smaller one:
 //   the conclusion       which way the measured signals point (not a vote: it counts only the signals that are live
 //                        now and whose kind did better than a coin on its own timeframe, @qt/core/signal-stats);
-//   tier 1, big frames   1D, 4H and 1H whatever timeframe is open: structure, phase, a fresh break, the daily trend;
+//   tier 1, big frames   1D, 4H and 1H whatever timeframe is open: structure, phase, a fresh break, the daily trend
+//                        (with the multi-timeframe layer on, its table of every timeframe instead of the three rows);
 //     tier 2, open frame the open timeframe, inside tier 1: its phase, moving averages, RSI and the checklist;
 //       tier 3, details  the Elliott count and the nearest levels.
 // Tiers 1 to 3 are context: they say where price is and decide nothing. A signal from 1H up is always shown first
@@ -173,8 +174,9 @@ const dirKey = (v: number) => String(v) as keyof typeof DIR_TONE;
  * points together; each row gives a timeframe's structure, its phase, and a break of its structure that is fresh, in
  * the strongest type of the panel. What is read on the open timeframe (`children`) sits inside this frame.
  */
-function BigFrame({ rows, bias, tf, digits, daily, onTf, children }: {
-  rows: BigRow[]; bias: ReturnType<typeof bigBias>; tf: string; digits: number; daily: Line | null; onTf: (tf: string) => void; children: React.ReactNode;
+function BigFrame({ rows, bias, tf, digits, daily, onTf, board, children }: {
+  rows: BigRow[]; bias: ReturnType<typeof bigBias>; tf: string; digits: number; daily: Line | null; onTf: (tf: string) => void;
+  /** the table of every timeframe, in place of the rows of the big ones */ board?: React.ReactNode; children: React.ReactNode;
 }) {
   const names = rows.map((r) => r.label).join(" · ");
   const side = bias.dir > 0 ? "tăng" : "giảm";
@@ -188,7 +190,7 @@ function BigFrame({ rows, bias, tf, digits, daily, onTf, children }: {
         <div className="text-[10px] uppercase tracking-wide text-muted">Khung lớn · H1 trở lên</div>
         <div className={`text-[13px] font-semibold leading-snug ${bias.known ? DIR_TONE[dirKey(bias.dir)] : "text-muted"}`}>{head}</div>
       </div>
-      <ul className="grid gap-0.5">
+      {board || <ul className="grid gap-0.5">
         {rows.map((r) => {
           const sk = dirKey(r.st?.trend ?? 0), p = r.phase, pk = p ? dirKey(p.state) : null;
           return (
@@ -212,19 +214,20 @@ function BigFrame({ rows, bias, tf, digits, daily, onTf, children }: {
             </li>
           );
         })}
-      </ul>
+      </ul>}
       {daily && <LineList lines={[daily]} className="text-foreground/90" />}
       {children}
     </section>
   );
 }
 
-export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes, checklist, measured, read, trend, watchlist, onPick, onTf }: {
+export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes, checklist, measured, read, trend, watchlist, board, onPick, onTf }: {
   symbol: string; tf: string; tfLabel: string; bars: Bar[]; digits: number; elliott: ElliottCount | null; checklist?: BriefChecklist | null;
   /** the signals live now (terminal.tsx: activeSignals), judged here by their measured track record */
   measured: ActiveSignal[];
   /** structure and phase of the open symbol on every timeframe (terminal.tsx: useStructureRead) */
   read: BoardRead[];
+  /** that reading as a table (StructureBoard), when the layer is on */ board?: React.ReactNode;
   /** daily trend by market (terminal.tsx: useTrendBoard), also shown on the watchlist rows */
   trend: Record<string, TrendRow>; watchlist: string[];
   quotes: Record<string, { price: number; changePct: number } | null | undefined>; onPick: (symbol: string) => void; onTf: (tf: string) => void;
@@ -249,7 +252,7 @@ export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes
         <ConclusionCard c={verdict} price={last ? fmt(last.close, digits) : ""} />
       </section>
 
-      <BigFrame rows={rows} bias={bias} tf={tf} digits={digits} daily={ctx.daily} onTf={onTf}>
+      <BigFrame rows={rows} bias={bias} tf={tf} digits={digits} daily={ctx.daily} onTf={onTf} board={board}>
         {/* tier 2, inside the big frame: the open timeframe */}
         <section aria-label="Khung đang mở" className="mt-1 grid gap-2 border-l-2 border-accent/50 pl-2">
           <div className="flex flex-wrap items-baseline justify-between gap-x-2">
