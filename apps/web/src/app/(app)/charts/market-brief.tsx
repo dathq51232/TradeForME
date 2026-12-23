@@ -10,6 +10,7 @@ import type { ConfluenceItem } from "@qt/core/patterns";
 import { ALONE_NOTE, SIGNAL_STATS, VERDICT_LABEL, conclusion, signalStat, signalVerdict, statText, verdictOf, type ActiveSignal, type JudgedSignal } from "@qt/core/signal-stats";
 import { structureLive } from "@qt/core/structure";
 import { REPAINT_NOTE } from "./measured";
+import { RsiBreakCard } from "./rsi-break-card";
 import type { BoardRead } from "./structure-board";
 
 /** The Upthrust / Spring confluence checklist shown under the reading (built in terminal.tsx). */
@@ -275,6 +276,9 @@ export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes
           )}
         </section>
       </BigFrame>
+
+      {/* on trial: shown with its record, kept out of the conclusion */}
+      <RsiBreakCard symbol={symbol} tf={tf} digits={digits} onTf={onTf} />
 
       {others.length > 0 && (
         <section className="grid gap-1">
