@@ -1183,6 +1183,9 @@ export const INDICATORS = [
       const out = { value, ma: p.maLength > 0 ? sma(value, p.maLength) : value.map(() => N) };
       const markers = [], priceMarkers = [];
       const t = (i) => bars[Math.min(i, n - 1)].time;
+      // `gate(time)`, given by the chart and not an input: the main trend at a bar (big-trend.js). Signals against it,
+      // or without one, are left out; the trendlines themselves and the volume spikes stay.
+      const withTrend = (i, dir) => !p.gate || p.gate(t(i)) === dir;
 
       // Every arrow stands on the bar whose close first showed it, and stays: what is seen looking back is what was
       // there to act on. The bar still forming gets none, as its RSI can yet turn back.
@@ -1197,6 +1200,7 @@ export const INDICATORS = [
       res.forEach((a, k) => (out[`res${k + 1}`] = a));
       sup.forEach((a, k) => (out[`sup${k + 1}`] = a));
       for (const l of breaks) {
+        if (!withTrend(l.seen, l.side === "res" ? 1 : -1)) continue;
         markers.push(l.side === "res"
           ? { time: t(l.seen), position: "belowBar", shape: "arrowUp", color: "#26a69a", text: "Phá" }
           : { time: t(l.seen), position: "aboveBar", shape: "arrowDown", color: "#ef5350", text: "Thủng" });
@@ -1204,7 +1208,8 @@ export const INDICATORS = [
 
       // divergence: a line on the RSI and one on the price between the two pivots, and the name on the bar that made
       // the second one a pivot (`right` bars later): that is when the divergence was known
-      const divs = divergences(bars, value, { left: p.divLeft, right: p.divRight, hidden: p.hidden !== "Off" }).filter((d) => d.confirmed < n - 1);
+      const divs = divergences(bars, value, { left: p.divLeft, right: p.divRight, hidden: p.hidden !== "Off" })
+        .filter((d) => d.confirmed < n - 1 && withTrend(d.confirmed, d.kind === "bull" || d.kind === "hiddenBull" ? 1 : -1));
       const bull = divs.filter((d) => d.kind === "bull" || d.kind === "hiddenBull");
       const bear = divs.filter((d) => d.kind === "bear" || d.kind === "hiddenBear");
       const rSeg = (d) => ({ i1: d.i1, v1: d.r1, i2: d.i2, v2: d.r2 });
@@ -1224,7 +1229,7 @@ export const INDICATORS = [
       // the pattern itself, and a dot, not an arrow, on that bar. When RSI had just closed through a trendline on its
       // way there, the break gets a small box too (inside the pattern it needs none). A reading aid: traded on their own they had no edge on any
       // timeframe measured, with a break before them or without.
-      const doubles = p.double === "Off" ? [] : doublePatterns(value).filter((d) => d.confirmed < n - 1);
+      const doubles = p.double === "Off" ? [] : doublePatterns(value).filter((d) => d.confirmed < n - 1 && withTrend(d.confirmed, d.kind === "W" ? 1 : -1));
       out.boxes = [];
       for (const d of doubles) {
         const color = d.kind === "M" ? "#f43f5e" : "#22c55e", ends = [d.v1, d.v2, d.neck];

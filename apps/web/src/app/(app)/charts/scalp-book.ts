@@ -58,12 +58,12 @@ const NONE: ScalpTrade[] = [];
  * timeframe the trend filter reads) are not the ones of `bookKey` yet: nothing is read or written then, so a trade is
  * never fixed on another symbol's candles.
  */
-export function useScalpBook({ bookKey, bars, ready, mode, right, trend, main, maxRiskAtr }: {
-  bookKey: string; bars: Bar[]; ready: boolean; mode: ScalpMode; right: number; trend: "ema" | "main" | "off"; main: (string | null)[] | undefined; maxRiskAtr: number;
+export function useScalpBook({ bookKey, bars, ready, mode, right, trend, main, gate, maxRiskAtr }: {
+  bookKey: string; bars: Bar[]; ready: boolean; mode: ScalpMode; right: number; trend: "ema" | "main" | "off"; main: (string | null)[] | undefined; /** the main trend at a bar */ gate?: (time: number) => number; maxRiskAtr: number;
 }): ScalpTrade[] {
   const out = useMemo(
-    () => (ready && bars.length ? { key: bookKey, ...scalpBook(bars, read(bookKey), { mode, right, trend, main, maxRiskAtr }) } : null),
-    [bookKey, bars, ready, mode, right, trend, main, maxRiskAtr],
+    () => (ready && bars.length ? { key: bookKey, ...scalpBook(bars, read(bookKey), { mode, right, trend, main, gate, maxRiskAtr }) } : null),
+    [bookKey, bars, ready, mode, right, trend, main, gate, maxRiskAtr],
   );
   useEffect(() => { if (out) save(out.key, out.book); }, [out]);
   return out?.trades ?? NONE;

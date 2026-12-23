@@ -70,6 +70,16 @@ declare module "@qt/core/trend" {
   export function trendChanges(bars: Bar[], fast?: number, slow?: number): { type: "trend" | "cross" | "ema200"; id: string; dir: number; state?: TrendState }[];
 }
 
+declare module "@qt/core/big-trend" {
+  /** 1 up, -1 down, 0 none; dir: the main trend signals must follow (H4 and D1 together, W not against) */
+  export type BigTrendRead = { h4: number; d1: number; w: number; dir: 1 | -1 | 0 };
+  export type BigTrend = { at: (time: number, tfSeconds: number) => BigTrendRead; gate: (tfSeconds: number) => (time: number) => 1 | -1 | 0; now: (tfSeconds: number) => BigTrendRead };
+  export type BigFrameKey = "h4" | "d1" | "w";
+  export const BIG_FRAMES: { key: BigFrameKey; tf: string; label: string; seconds: number; bars: number }[];
+  export const BIG_TREND_STATS: { measured: string } & Record<"all" | "with" | "against" | "aside", { n: number; r: number }>;
+  export function bigTrend(frames: Record<BigFrameKey, Bar[]>, readAt: number): BigTrend;
+}
+
 declare module "@qt/core/phase" {
   /** 1 up, -1 down, 0 sideways */
   export type Phase = 1 | -1 | 0;
@@ -251,7 +261,7 @@ declare module "@qt/core/rsi-break" {
     byTf: Record<string, { n: number; r: number; t: number; win: number; before: number; after: number; drop: number; markets: Record<string, { n: number; r: number }> }>;
   };
   /** `bars` closed only */
-  export function rsiBreakSignals(bars: Bar[], opts?: Partial<typeof RSI_BREAK_RULE>): RsiBreakSignal[];
+  export function rsiBreakSignals(bars: Bar[], opts?: Partial<typeof RSI_BREAK_RULE> & { /** the main trend at a bar */ gate?: (time: number) => number }): RsiBreakSignal[];
 }
 
 declare module "@qt/core/scalp" {
@@ -278,11 +288,11 @@ declare module "@qt/core/scalp" {
   export function hiddenDivScalp(bars: Bar[], opts?: {
     mode?: ScalpMode;
     rsiLength?: number; left?: number; right?: number; minGap?: number; maxGap?: number; minDiff?: number;
-    trend?: "ema" | "main" | "off"; main?: (string | null)[]; expiry?: number; maxHold?: number; maxRiskAtr?: number;
+    trend?: "ema" | "main" | "off"; main?: (string | null)[]; /** the main trend at a bar */ gate?: (time: number) => number; expiry?: number; maxHold?: number; maxRiskAtr?: number;
     warmup?: number; forming?: boolean;
   }): ScalpTrade[];
   export function scalpBook(bars: Bar[], prev: ScalpBook | null, opts?: {
-    mode?: ScalpMode; right?: number; trend?: "ema" | "main" | "off"; main?: (string | null)[]; maxRiskAtr?: number; warmup?: number; keep?: number;
+    mode?: ScalpMode; right?: number; trend?: "ema" | "main" | "off"; main?: (string | null)[]; gate?: (time: number) => number; maxRiskAtr?: number; warmup?: number; keep?: number;
   }): { book: ScalpBook; trades: ScalpTrade[] };
   export function scalpStats(trades: ScalpTrade[]): { n: number; closed: number; wins: number; losses: number; totalR: number; avgR: number | null };
   export const WIDE_ATR: number;

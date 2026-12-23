@@ -13,7 +13,8 @@ export const RSI_BREAK_TFS = ["4h", "1D"];
 /**
  * The signals in `bars` (closed bars only: leave the forming one out), each read with nothing after its own bar and
  * followed to its target or stop. One trade at a time, as measured: a break while a trade is open is not a signal.
- * A bar that touches both levels counts as the stop.
+ * A bar that touches both levels counts as the stop. `opts.gate(time)`: the main trend (big-trend.js) at a bar, 1 / -1 / 0;
+ * only breaks on its side are signals.
  * @returns {{ i: number, time: number, dir: 1|-1, touches: number, entry: number, stop: number, target: number,
  *   status: "open"|"tp"|"sl"|"time", r: number, end: number, endTime: number }[]} oldest first. r: the result in
  *   units of risk before costs (for an open trade, at the last close); end: the bar it ended on, or the last one
@@ -28,6 +29,7 @@ export function rsiBreakSignals(bars, opts = {}) {
     const i = l.seen, dir = l.side === "res" ? 1 : -1;
     // a break that came before its line could be drawn (seen later than it happened) was never measured
     if (l.seen !== l.end || i < o.warmup || i <= busy || !(dir * (close[i] - e[i]) > 0) || !(a[i] > 0)) continue;
+    if (o.gate && o.gate(bars[i].time) !== dir) continue;
     const entry = close[i], risk = o.slAtr * a[i], stop = entry - dir * risk, target = entry + dir * risk * o.tpR;
     let status = "open", end = n - 1, r = (dir * (close[n - 1] - entry)) / risk;
     for (let j = i + 1; j < n; j++) {

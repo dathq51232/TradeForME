@@ -3,6 +3,7 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { TIMEFRAMES, tfSeconds } from "@qt/shared/market";
 import { hiddenDivScalp, SCALP_WARMUP, scalpStats, type ScalpMode, type ScalpTrade } from "@qt/core/scalp";
 import { mainTrend } from "@qt/core/patterns";
+import { BIG_FRAMES, bigTrend } from "@qt/core/big-trend";
 import { CONTRACT_DEFAULT, contractOf, saveRisk, sizingOn, useRiskSettings } from "@/lib/risk-settings";
 import { autoHtf, fetchHistory } from "./feed";
 
@@ -62,20 +63,20 @@ function monthRange(back: number) {
  * The scalp of the month on 1m to 1D, with the chart's own scalp settings: trades, wins, losses, total R and, with a
  * balance, the money it made at the chosen risk. Loads the history when asked (1m is heavy) and keeps it per symbol.
  */
-export function ScalpBoard({ symbol, trend, right, mode }: { symbol: string; mode: ScalpMode; trend: "ema" | "main" | "off"; right: number }) {
+export function ScalpBoard({ symbol, trend, right, mode, big }: { /** only trades on the side of the main trend */ big: boolean; symbol: string; mode: ScalpMode; trend: "ema" | "main" | "off"; right: number }) {
   const risk = useRiskSettings();
   const sized = sizingOn(risk);
   const [back, setBack] = useState(0);
   const month = useMemo(() => monthRange(back), [back]);
-  const [hist, setHist] = useState<{ key: string; bars: Record<string, Bar[]>; errors: Record<string, string> }>({ key: "", bars: {}, errors: {} });
+  const [hist, setHist] = useState<{ key: string; at: number; bars: Record<string, Bar[]>; errors: Record<string, string> }>({ key: "", at: 0, bars: {}, errors: {} });
   // the loading line, for the symbol / month / filter it was started for
   const [loading, setLoading] = useState<{ key: string; text: string } | null>(null);
   const run = useRef(0);
-  const key = `${symbol}:${month.from}:${trend}`;
+  const key = `${symbol}:${month.from}:${trend}:${big}`;
 
   const load = useCallback(async () => {
     const id = ++run.current;
-    const k = `${symbol}:${month.from}:${trend}`;
+    const k = `${symbol}:${month.from}:${trend}:${big}`;
     const setBusy = (text: string | null) => setLoading(text ? { key: k, text } : null);
     const now = Date.now() / 1000;
     // timeframes to load: the board's, and with the main-trend filter the larger one each of them reads its trend on
@@ -86,6 +87,7 @@ export function ScalpBoard({ symbol, trend, right, mode }: { symbol: string; mod
       const h = trend === "main" ? autoHtf(tf) : null;
       if (h) need.set(h, Math.max(need.get(h) ?? 0, Math.ceil((now - month.from) / tfSeconds(h)) + 220));
     }
+    if (big) for (const f of BIG_FRAMES) need.set(f.tf, Math.max(need.get(f.tf) ?? 0, f.bars));
     const bars: Record<string, Bar[]> = {}, errors: Record<string, string> = {};
     for (const [tf, n] of need) {
       if (run.current !== id) return;
@@ -94,24 +96,29 @@ export function ScalpBoard({ symbol, trend, right, mode }: { symbol: string; mod
       if (r.error) errors[tf] = r.error; else bars[tf] = r.bars;
     }
     if (run.current !== id) return;
-    setHist({ key: k, bars, errors });
+    setHist({ key: k, at: now, bars, errors });
     setBusy(null);
-  }, [symbol, month.from, trend]);
+  }, [symbol, month.from, trend, big]);
 
   const busy = loading && loading.key === key ? loading.text : null;
 
   const results = useMemo<TfResult[] | null>(() => {
     if (hist.key !== key) return null;
+    const missing = big ? BIG_FRAMES.find((f) => hist.errors[f.tf]) : undefined;
+    const [h4, d1, w] = BIG_FRAMES.map((f) => hist.bars[f.tf] ?? []);
+    const main3 = big ? bigTrend({ h4, d1, w }, hist.at) : null;
     return BOARD_TFS.map(({ tf, label }) => {
       const bs = hist.bars[tf];
       if (!bs?.length) return { tf, label, trades: [], other: [], from: null, error: hist.errors[tf] ?? "không có dữ liệu" };
+      if (missing) return { tf, label, trades: [], other: [], from: null, error: `chưa đọc được xu hướng ${missing.label}` };
+      const gate = main3?.gate(tfSeconds(tf));
       const htf = trend === "main" ? autoHtf(tf) : null;
       const main = trend === "main" ? mainTrend(bs, (htf && hist.bars[htf]) || undefined).state : undefined;
-      const read = (m: ScalpMode) => hiddenDivScalp(bs, { mode: m, right: m === "early" ? 3 : right, trend, main, maxRiskAtr: sized ? Infinity : 3, warmup: SCALP_WARMUP, forming: true })
+      const read = (m: ScalpMode) => hiddenDivScalp(bs, { mode: m, right: m === "early" ? 3 : right, trend, main, gate, maxRiskAtr: sized ? Infinity : 3, warmup: SCALP_WARMUP, forming: true })
         .filter((t) => t.time >= month.from && t.time < month.to);
       return { tf, label, trades: read(mode), other: read(mode === "early" ? "confirm" : "early"), from: bs[Math.min(bs.length - 1, WARMUP)]?.time ?? null };
     });
-  }, [hist, key, trend, right, mode, sized, month]);
+  }, [hist, key, trend, right, mode, sized, month, big]);
 
   const cash = (risk.balance * risk.riskPct) / 100;
   const rows = results?.map((r) => ({ ...r, st: scalpStats(r.trades), alt: scalpStats(r.other) }));
@@ -172,7 +179,7 @@ export function ScalpBoard({ symbol, trend, right, mode }: { symbol: string; mod
               : "Chưa khung nào đủ 3 lệnh đã đóng để so sánh."}
           </p>
           <p className="text-muted/70">
-            Lệnh tính theo ngày ra tín hiệu; {mode === "early" ? "vào sớm, đóng cả lệnh ở một TP 3.5R" : "chốt 1/3 mỗi TP như trên chart"}. Chưa trừ spread và phí. {sized ? `Lãi/lỗ ước tính = R × $${cash.toLocaleString("en-US", { maximumFractionDigits: 2 })} rủi ro mỗi lệnh.` : "Nhập vốn để xem lãi/lỗ bằng $."} * dữ liệu không phủ hết tháng.
+            {big ? "Chỉ gồm lệnh thuận xu hướng chính H4 · D1 · W. " : ""}Lệnh tính theo ngày ra tín hiệu; {mode === "early" ? "vào sớm, đóng cả lệnh ở một TP 3.5R" : "chốt 1/3 mỗi TP như trên chart"}. Chưa trừ spread và phí. {sized ? `Lãi/lỗ ước tính = R × $${cash.toLocaleString("en-US", { maximumFractionDigits: 2 })} rủi ro mỗi lệnh.` : "Nhập vốn để xem lãi/lỗ bằng $."} * dữ liệu không phủ hết tháng.
           </p>
         </>
       )}

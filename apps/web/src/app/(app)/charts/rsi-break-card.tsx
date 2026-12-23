@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { SYMBOLS, tfSeconds } from "@qt/shared/market";
 import { RSI_BREAK_RULE, RSI_BREAK_STATS, RSI_BREAK_TFS, rsiBreakSignals, type RsiBreakSignal } from "@qt/core/rsi-break";
+import type { BigTrendState } from "./big-trend";
 import { fetchBars } from "./feed";
 
 // "Phá trendline RSI thuận xu hướng" on 4H and 1D, whatever timeframe is open. On trial: it has a measured record,
@@ -48,8 +49,13 @@ function useSignalBars(symbol: string): Got {
 
 const ENDED = { tp: "chạm mục tiêu", sl: "chạm SL", time: "hết thời gian theo dõi" } as const;
 
-function SignalRow({ tf, got, digits, open, onTf }: { tf: string; got: Got[string] | undefined; digits: number; open: boolean; onTf: (tf: string) => void }) {
-  const read = useMemo(() => (got && got !== "error" ? { n: got.closed.length, last: rsiBreakSignals(got.closed).at(-1) ?? null } : null), [got]);
+function SignalRow({ tf, got, digits, open, onTf, trend }: { /** undefined: the filter is off */ trend: BigTrendState | undefined; tf: string; got: Got[string] | undefined; digits: number; open: boolean; onTf: (tf: string) => void }) {
+  const read = useMemo(() => {
+    if (!got || got === "error") return null;
+    // only breaks on the side of the main trend; none while it is unknown
+    const gate = trend === undefined ? undefined : trend && trend !== "error" ? trend.gate(tfSeconds(tf)) : () => 0;
+    return { n: got.closed.length, last: rsiBreakSignals(got.closed, { gate }).at(-1) ?? null };
+  }, [got, trend, tf]);
   let s: RsiBreakSignal | null = read?.last ?? null;
   const now = got && got !== "error" ? got.forming : null;
   if (s?.status === "open" && now) {
@@ -83,7 +89,7 @@ function SignalRow({ tf, got, digits, open, onTf }: { tf: string; got: Got[strin
   );
 }
 
-export function RsiBreakCard({ symbol, tf, digits, onTf }: { symbol: string; tf: string; digits: number; onTf: (tf: string) => void }) {
+export function RsiBreakCard({ symbol, tf, digits, onTf, trend }: { trend: BigTrendState | undefined; symbol: string; tf: string; digits: number; onTf: (tf: string) => void }) {
   const got = useSignalBars(symbol);
   const S = RSI_BREAK_STATS;
   // the record was measured on Binance prices
@@ -94,13 +100,13 @@ export function RsiBreakCard({ symbol, tf, digits, onTf }: { symbol: string; tf:
         <span className="font-medium text-foreground">Phá trendline RSI thuận xu hướng</span>
         <span className="rounded border border-warn/60 px-1 text-[10px] text-warn" title="Có số đo tốt nhưng được chọn ra từ hàng chục cách thử, nên không tính vào kết luận và không gửi cảnh báo.">đang theo dõi</span>
       </div>
-      {RSI_BREAK_TFS.map((t) => <SignalRow key={t} tf={t} got={got[t]} digits={digits} open={t === tf} onTf={onTf} />)}
+      {RSI_BREAK_TFS.map((t) => <SignalRow key={t} tf={t} got={got[t]} digits={digits} open={t === tf} onTf={onTf} trend={trend} />)}
       <details className="text-muted/80">
         <summary className="cursor-pointer select-none">
           Đo thật sau phí: {RSI_BREAK_TFS.map((t) => `${LABEL[t]} ${rText(S.byTf[t].r)}/lệnh`).join(" · ")}
         </summary>
         <div className="mt-1 grid gap-1">
-          <p>Luật: RSI(14) đóng nến qua trendline của chính nó, giá cùng phía EMA200 (trên thì mua, dưới thì bán). Vào ở giá đóng nến đó, SL 1,5 ATR, mục tiêu 2R, mỗi lúc một lệnh.</p>
+          <p>Luật: RSI(14) đóng nến qua trendline của chính nó, giá cùng phía EMA200 (trên thì mua, dưới thì bán). Vào ở giá đóng nến đó, SL 1,5 ATR, mục tiêu 2R, mỗi lúc một lệnh.{trend !== undefined ? " Trên đây chỉ hiện lệnh thuận xu hướng chính H4 · D1 · W; số đo dưới đây là của mọi lệnh, kể cả lệnh đã bị lọc." : ""}</p>
           {RSI_BREAK_TFS.map((t) => {
             const x = S.byTf[t], m = x.markets[symbol];
             return (

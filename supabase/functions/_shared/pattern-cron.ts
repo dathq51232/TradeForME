@@ -6,6 +6,7 @@
 //            broken, candlestick pattern, and the two alerts with a measured edge: a structure break on a timeframe
 //            where breaks beat a coin with the RSI past 30 / 70 its way, and a reversal candle at the slow EMA on the
 //            side and confluence that beat a coin (vendor/signal-stats.js holds the measurements);
+//            All of them only on the side of the main trend (vendor/big-trend.js: H4 and D1 together, W not against);
 //   log      every directional signal with the two levels that decide it (signal_log_add), written once when it is
 //            first read; later runs record which level price reached first (signal_log_resolve). The log is the
 //            track record of the readings as they were live.
@@ -19,6 +20,7 @@ import { atr, rsiOf } from "./vendor/indicators.js";
 import { divergences } from "./vendor/rsi-tools.js";
 import { marketPhase } from "./vendor/phase.js";
 import { structureRead, structureReliable } from "./vendor/structure.js";
+import { BIG_FRAMES, bigTrend } from "./vendor/big-trend.js";
 import { elliottWaves } from "./vendor/elliott.js";
 import { elliottPredictions } from "./vendor/signal-test.js";
 import { SIGNAL_STATS, rejectStat } from "./vendor/signal-stats.js";
@@ -31,7 +33,8 @@ import { isIntraday, nativeBase, parseTf, resample } from "./vendor/series.js";
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
 export type PatternDeps = { db: Db; fetch: Fetch; telegramToken?: string; now?: () => number };
 export type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
-export type PatternEvent = { type: "formed" | "breakout" | "wedge" | "candle" | "structure" | "reject"; symbol: string; tf: string; key: string; title: string; body: string };
+export type PatternEvent = { type: "formed" | "breakout" | "wedge" | "candle" | "structure" | "reject"; symbol: string; tf: string; key: string; title: string; body: string;
+  /** the side it points to, 0 while it has none (a pattern still forming) */ dir: 1 | -1 | 0 };
 /** One signal as first read: `hit` proves it right, `fail` wrong; `base` is what a coin scores with those two levels. */
 export type LogEntry = {
   key: string; symbol: string; tf: string; kind: string; dir: 1 | -1; title: string; emitted_at: number; price: number;
@@ -140,8 +143,8 @@ export function readSignals(symbol: string, tf: string, all: Bar[], now: number,
   const at = new Date(last.time * 1000).toISOString().slice(0, 16).replace("T", " ");
   const events: PatternEvent[] = [];
   const log: LogEntry[] = [];
-  const ev = (type: PatternEvent["type"], id: string, title: string, body: string) =>
-    events.push({ type, symbol, tf, key: `${symbol}|${tf}|${id}`, title: `${head}: ${title}`, body: `${body} Nến đóng ${at} UTC. Chỉ để tham khảo, không phải khuyến nghị.` });
+  const ev = (type: PatternEvent["type"], dir: number, id: string, title: string, body: string) =>
+    events.push({ type, symbol, tf, dir: Math.sign(dir) as 1 | -1 | 0, key: `${symbol}|${tf}|${id}`, title: `${head}: ${title}`, body: `${body} Nến đóng ${at} UTC. Chỉ để tham khảo, không phải khuyến nghị.` });
   // a signal is logged with the close it was read on; levels on the wrong side of that close decide nothing
   const note = (kind: string, id: string, dir: number, title: string, hit: number | null | undefined, fail: number | null | undefined, horizon: number, detail: Record<string, unknown> = {}) => {
     if (hit == null || fail == null || !Number.isFinite(hit) || !Number.isFinite(fail) || (dir !== 1 && dir !== -1)) return;
@@ -164,7 +167,7 @@ export function readSignals(symbol: string, tf: string, all: Bar[], now: number,
     // told only where breaks beat a coin on real candles, and with the RSI past 30 / 70 its way
     if (structureReliable(tf) && e.rsi.strong) {
       const m = (SIGNAL_STATS as { strong: { strong: Cell } }).strong.strong;
-      ev("structure", `structure|${e.dir}|${e.time}`, `${name.toLowerCase()} ${px(e.level)}${turn}, RSI ${rsi} (mạnh)`,
+      ev("structure", e.dir, `structure|${e.dir}|${e.time}`, `${name.toLowerCase()} ${px(e.level)}${turn}, RSI ${rsi} (mạnh)`,
         `Giá đóng cửa ${px(last.close)} ${e.dir < 0 ? "dưới đáy" : "trên đỉnh"} gần nhất (${e.dir < 0 ? "đáy sau thấp hơn đáy trước" : "đỉnh sau cao hơn đỉnh trước"}). `
         + `Đo trên nến thật: gãy/phá kèm RSI mạnh ở khung 30m trở lên đi tiếp ${measured(m)}.`);
     }
@@ -175,24 +178,24 @@ export function readSignals(symbol: string, tf: string, all: Bar[], now: number,
   }
 
   // ----- chart patterns, small wedges, candlestick patterns -----
-  for (const p of chartPatterns(bars, { depth: 5, max: 6 }) as { kind: string; name: string; status: string; start: number; end: number; target: number | null }[]) {
+  for (const p of chartPatterns(bars, { depth: 5, max: 6 }) as { kind: string; name: string; status: string; bias: number; start: number; end: number; target: number | null }[]) {
     if (!recent(p.end)) continue;
-    if (p.status === "forming") ev("formed", `${p.kind}|${p.start}|formed`, `${p.name} đã hình thành`, `Giá ${px(last.close)}; chờ giá đóng cửa phá qua đường biên.`);
+    if (p.status === "forming") ev("formed", p.bias, `${p.kind}|${p.start}|formed`, `${p.name} đã hình thành`, `Giá ${px(last.close)}; chờ giá đóng cửa phá qua đường biên.`);
     else if (STATUS[p.status]) {
-      ev("breakout", `${p.kind}|${p.start}|${p.status}`, `${p.name} ${STATUS[p.status]}`, `Giá ${px(last.close)}${p.target != null ? `, mục tiêu ${px(p.target)}` : ""}.`);
+      ev("breakout", p.status === "breakoutUp" ? 1 : -1, `${p.kind}|${p.start}|${p.status}`, `${p.name} ${STATUS[p.status]}`, `Giá ${px(last.close)}${p.target != null ? `, mục tiêu ${px(p.target)}` : ""}.`);
       const dir = p.status === "breakoutUp" ? 1 : -1, bar = bars.find((b) => b.time === p.end);
       if (bar) note("pattern", `${p.kind}|${p.start}`, dir, `${p.name} ${STATUS[p.status]}`, p.target, dir > 0 ? bar.low : bar.high, LEVEL_BARS);
     }
   }
   for (const w of microWedges(bars, { max: 3 }) as { kind: string; name: string; stage: string; score: number; bias: number; start: number; end: number; entry: number | null; stop: number | null; tp1: number | null; target: number | null }[]) {
     if (!recent(w.end) || (w.stage !== "ready" && w.stage !== "broken")) continue;
-    ev("wedge", `${w.kind}|${w.start}|${w.stage}`, w.stage === "ready" ? `${w.name} sẵn sàng phá (${w.score} điểm)` : `${w.name} đã phá`,
+    ev("wedge", w.bias, `${w.kind}|${w.start}|${w.stage}`, w.stage === "ready" ? `${w.name} sẵn sàng phá (${w.score} điểm)` : `${w.name} đã phá`,
       w.entry != null ? `Vào ${px(w.entry)}, SL ${px(w.stop)}, mục tiêu ${px(w.target)}.` : `Giá ${px(last.close)}.`);
     if (w.stage === "broken" && w.entry != null) note("wedge", `${w.kind}|${w.start}`, w.bias, `${w.name} đã phá`, w.tp1, w.stop, LEVEL_BARS, { score: w.score });
   }
   for (const c of candlestickPatterns(bars) as { kind: string; name: string; bias: number; i: number; time: number }[]) {
     if (c.i !== L || c.bias === 0 || c.kind.endsWith("Marubozu")) continue;
-    ev("candle", `${c.kind}|${c.time}`, `nến ${c.name} (${c.bias > 0 ? "tăng" : "giảm"})`, `Đóng cửa ${px(last.close)}.`);
+    ev("candle", c.bias, `${c.kind}|${c.time}`, `nến ${c.name} (${c.bias > 0 ? "tăng" : "giảm"})`, `Đóng cửa ${px(last.close)}.`);
     barrier("candle", `${c.kind}|${c.time}`, c.bias, `Nến ${c.name}`, { pattern: c.kind });
   }
 
@@ -206,7 +209,7 @@ export function readSignals(symbol: string, tf: string, all: Bar[], now: number,
       { confluence: r.confluence, score: r.score, checks: Object.fromEntries(r.checks.map((c) => [c.id, c.ok])) });
     const m = rejectStat(id, tf, r.confluence) as { cell: Cell; verdict: string; by: string };
     if (m.verdict !== "edge") continue;
-    ev("reject", `reject|${r.kind}|${r.time}`, `${r.name} (${r.bias < 0 ? "bán" : "mua"}), hợp lưu ${r.confluence}/${r.checks.length}`,
+    ev("reject", r.bias, `reject|${r.kind}|${r.time}`, `${r.name} (${r.bias < 0 ? "bán" : "mua"}), hợp lưu ${r.confluence}/${r.checks.length}`,
       `Vào ${px(r.entry)}, SL ${px(r.stop)}, mục tiêu 2R ${px(r.target)}. Đo trên nến thật (${m.by === "confluence" ? `phía ${r.bias < 0 ? "bán" : "mua"}, hợp lưu ${r.confluence}/${r.checks.length}` : "khung này"}): chạm 2R trước SL ${measured(m.cell)}.`);
   }
 
@@ -225,6 +228,9 @@ export function readSignals(symbol: string, tf: string, all: Bar[], now: number,
 
 /** The events followers are told about (see readSignals). */
 export const patternEvents = (symbol: string, tf: string, all: Bar[], now: number, htf?: Bar[]) => readSignals(symbol, tf, all, now, htf).events;
+
+/** The events on the side of the main trend `dir`; with no main trend (0) none. One without a side yet waits for a trend only. */
+export const followTrend = (events: PatternEvent[], dir: number) => events.filter((e) => dir !== 0 && (e.dir === 0 || e.dir === dir));
 
 /**
  * Which level each open signal has reached on the closed candles after it was read: the failing level first when one
@@ -284,19 +290,33 @@ export async function patternCron(req: Request, deps: PatternDeps) {
   const log: LogEntry[] = [];
   const read = new Map<string, Bar[]>();
   const errors: string[] = [];
+  // the main trend of each symbol that has something to tell, read once a run
+  const trends = new Map<string, Promise<ReturnType<typeof bigTrend>>>();
+  const trendOf = (symbol: string) => {
+    let p = trends.get(symbol);
+    if (!p) {
+      trends.set(symbol, (p = Promise.all(BIG_FRAMES.map((b) => getBars(f, deps.db, symbol, b.tf, now, b.bars)))
+        .then(([h4, d1, w]) => bigTrend({ h4, d1, w }, now))));
+    }
+    return p;
+  };
   await Promise.all(jobs.map(async (j) => {
     try {
       const bars = await barsOf(j.symbol, j.tf);
       const htf = HTF[j.tf] ? await barsOf(j.symbol, HTF[j.tf]).catch(() => undefined) : undefined;
       const r = readSignals(j.symbol, j.tf, bars, now, htf);
-      events.push(...r.events);
+      if (r.events.length) {
+        // without the main trend nothing is told now; the next minute's run tries once more
+        try { events.push(...followTrend(r.events, (await trendOf(j.symbol)).now(tfSeconds(j.tf)).dir)); }
+        catch (e) { errors.push(`${j.symbol} ${j.tf} main trend: ${(e as Error).message}`); }
+      }
       log.push(...r.log);
       read.set(`${j.symbol}|${j.tf}`, bars);
     } catch (e) {
       errors.push(`${j.symbol} ${j.tf}: ${(e as Error).message}`);
     }
   }));
-  const messages = (events.length ? ((await rpc(deps.db, "pattern_notify", { p_events: events })) ?? []) : []) as { chat_id: string; text: string }[];
+  const messages = (events.length ? ((await rpc(deps.db, "pattern_notify", { p_events: events.map(({ dir: _dir, ...e }) => e) })) ?? []) : []) as { chat_id: string; text: string }[];
   const out: Record<string, unknown> = { jobs: jobs.length, events: events.length };
 
   // the signal log: which of the signals read earlier reached a level on the candles since, then what is new now

@@ -11,6 +11,7 @@ import { ALONE_NOTE, SIGNAL_STATS, VERDICT_LABEL, conclusion, signalStat, signal
 import { structureLive } from "@qt/core/structure";
 import { fetchBars } from "./feed";
 import { REPAINT_NOTE } from "./measured";
+import { BigTrendCard, type BigTrendState } from "./big-trend";
 import { RsiBreakCard } from "./rsi-break-card";
 import type { BoardRead } from "./structure-board";
 
@@ -189,7 +190,7 @@ function BigFrame({ rows, bias, tf, digits, daily, onTf, board, children }: {
   return (
     <section aria-label="Khung lớn" className={`grid gap-1.5 rounded-md border bg-panel-2/40 p-2 ${bias.known ? FRAME[dirKey(bias.dir)] : "border-border"}`}>
       <div title="Hướng cấu trúc (theo đỉnh / đáy bị phá gần nhất) và giai đoạn của các khung lớn: bối cảnh, không tính vào kết luận. Chỉ cú gãy / phá mới ở khung này mới là tín hiệu đã đo, và khi đó nó hiện ở phần kết luận.">
-        <div className="text-[10px] uppercase tracking-wide text-muted">Khung lớn · H1 trở lên</div>
+        <div className="text-[10px] uppercase tracking-wide text-muted">Cấu trúc khung lớn · bối cảnh</div>
         <div className={`text-[13px] font-semibold leading-snug ${bias.known ? DIR_TONE[dirKey(bias.dir)] : "text-muted"}`}>{head}</div>
       </div>
       {board || <ul className="grid gap-0.5">
@@ -223,10 +224,11 @@ function BigFrame({ rows, bias, tf, digits, daily, onTf, board, children }: {
   );
 }
 
-export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes, checklist, measured, read, trend, watchlist, board, onPick, onTf }: {
+export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes, checklist, measured, bigOn, big, dropped, read, trend, watchlist, board, onPick, onTf }: {
   symbol: string; tf: string; tfLabel: string; bars: Bar[]; digits: number; elliott: ElliottCount | null; checklist?: BriefChecklist | null;
   /** the signals live now (terminal.tsx: activeSignals), judged here by their measured track record */
   measured: ActiveSignal[];
+  /** the main-trend filter, its reading, and the live signals it left out of `measured` */ bigOn: boolean; big: BigTrendState; dropped: string[];
   /** structure and phase of the open symbol on every timeframe (terminal.tsx: useStructureRead) */
   read: BoardRead[];
   /** that reading as a table (StructureBoard), when the layer is on */ board?: React.ReactNode;
@@ -251,6 +253,7 @@ export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes
           <span className="relative flex h-2 w-2"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-up opacity-60" /><span className="relative inline-flex h-2 w-2 rounded-full bg-up" /></span>
           <span className="font-medium text-foreground">Nhận định realtime · {symbol}</span>
         </div>
+        <BigTrendCard on={bigOn} trend={big} dropped={dropped} />
         <ConclusionCard c={verdict} price={last ? fmt(last.close, digits) : ""} />
       </section>
 
@@ -279,7 +282,7 @@ export function MarketBrief({ symbol, tf, tfLabel, bars, digits, elliott, quotes
       </BigFrame>
 
       {/* on trial: shown with its record, kept out of the conclusion */}
-      <RsiBreakCard symbol={symbol} tf={tf} digits={digits} onTf={onTf} />
+      <RsiBreakCard symbol={symbol} tf={tf} digits={digits} onTf={onTf} trend={bigOn ? big : undefined} />
 
       {others.length > 0 && (
         <section className="grid gap-1">

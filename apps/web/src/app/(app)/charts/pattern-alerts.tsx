@@ -125,6 +125,7 @@ export function PatternAlertsButton({ signedIn, symbol }: { signedIn: boolean; s
               )}
               {s.enabled && (!s.symbols.length || !s.timeframes.length) && <p className="text-warn">Chọn ít nhất một mã và một khung thời gian.</p>}
               <p className="text-muted/80">
+                Chỉ báo tín hiệu thuận xu hướng chính: H4 và D1 cùng chiều, W không ngược. Chưa rõ xu hướng thì không báo.
                 Server xét mỗi khung ngay khi một cây nến đóng, kể cả khi bạn đã tắt trình duyệt. Mỗi sự kiện chỉ báo một lần.
                 Số đo chưa tính phí và spread. <a href="/stats#thanh-tich" className="text-accent hover:underline">Bảng thành tích ›</a> Nhận diện tự động, chỉ để tham khảo, không phải khuyến nghị.
               </p>

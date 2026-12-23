@@ -29,6 +29,7 @@ import { EARLY_RR, positionSize, scalpStats, SCALP_STATUS, WIDE_ATR, type ScalpM
 import { contractOf, sizingOn, useRiskSettings, type RiskSettings } from "@/lib/risk-settings";
 import { RiskForm, ScalpBoard } from "./scalp-board";
 import { useScalpBook } from "./scalp-book";
+import { useBigTrend, useGate } from "./big-trend";
 import { candlestickPatterns, chartPatterns, closeLevels, confluenceChecklist, mainTrend, maRejections, microWedges, periodCloses, sessionsBetween, sessionStatus } from "@qt/core/patterns";
 import type { TradesResponse } from "@/app/api/trades/route";
 import type { CalendarEvent } from "@/app/api/calendar/route";
@@ -39,7 +40,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; /** wait for the RSI pivot, or enter on its candle */ scalpMode: ScalpMode; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; /** draw fainter the layers whose signals did no better than a coin on the open timeframe */ dimCoin: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; /** wait for the RSI pivot, or enter on its candle */ scalpMode: ScalpMode; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; /** draw fainter the layers whose signals did no better than a coin on the open timeframe */ dimCoin: boolean; /** only signals on the side of the main trend: H4 and D1 together, W not against */ bigTrend: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -88,7 +89,7 @@ const CANDLE_PRESETS = [
   { label: "Xanh dương / Cam", up: "#4f8cff", down: "#f5a142" },
   { label: "Xám / Đen", up: "#9aa4b2", down: "#000000" },
 ];
-const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "scalpTrend" | "scalpMode" | "scalpRight" | "scalpPanels" | "dimCoin" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
+const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "rejectTrend" | "scalpTrend" | "scalpMode" | "scalpRight" | "scalpPanels" | "dimCoin" | "bigTrend" | "waveUpOnly" | "waveColor" | "styles">; label: string; hint: string }[] = [
   { key: "chart", label: "Mô hình giá", hint: "Tam giác tăng/giảm/cân, tam giác mở rộng (tam giác ngược), nêm, hai đỉnh/hai đáy, vai đầu vai" },
   { key: "wedges", label: "Nêm nhỏ tiếp diễn (báo sớm)", hint: "Sau một nhịp mạnh, giá hồi trong nêm hẹp dần; chấm điểm 0–100 (key level/EMA21, khối lượng, biên độ, RSI) và báo Sẵn sàng trước khi phá" },
   { key: "rejects", label: "Nến đảo chiều tại EMA (Nhấn chìm / Sao Hôm – Sao Mai) + checklist hợp lưu", hint: "Bán: giá hồi lên chạm/xuyên EMA chậm rồi 1) Nhấn chìm giảm: nến tăng, tiếp theo nến giảm thân dài đóng dưới giá mở nến tăng; hoặc 2) Sao Hôm: nến tăng, nến thân nhỏ râu trên dài, rồi nến giảm thân dài đóng dưới nửa thân nến tăng. Mua ngược lại (Nhấn chìm tăng, Sao Mai). Phủ nền đúng các nến của mô hình, chấm điểm 0–100 và checklist 4 điều kiện: thuận xu hướng chính, phân kỳ ẩn RSI, ngay EMA200, volume tăng đột biến" },
@@ -318,8 +319,8 @@ type ScalpTab = "signal" | "history" | "board" | "risk";
  * The hidden-divergence scalp in one panel: the latest signal, the trade history, the month on every timeframe, and
  * the account (balance, % risk) the volumes are sized on. Folds. `floating` lays it over the chart's lower left.
  */
-function ScalpPanel({ trades, tfLabel, digits, floating, symbol, trend, right, mode, onMode }: {
-  trades: ScalpTrade[]; /** the timeframe the trades were taken on */ tfLabel: string; digits: number; floating: boolean; symbol: string; trend: AutoSettings["scalpTrend"]; right: number;
+function ScalpPanel({ trades, tfLabel, digits, floating, symbol, trend, right, mode, onMode, big }: {
+  /** only trades on the side of the main trend */ big: boolean; trades: ScalpTrade[]; /** the timeframe the trades were taken on */ tfLabel: string; digits: number; floating: boolean; symbol: string; trend: AutoSettings["scalpTrend"]; right: number;
   mode: ScalpMode; onMode: (m: ScalpMode) => void;
 }) {
   const [open, setOpen] = useState(true);
@@ -345,9 +346,9 @@ function ScalpPanel({ trades, tfLabel, digits, floating, symbol, trend, right, m
         </div>
       </div>
       {open && tab === "signal" && (t ? <ScalpSignal t={t} tfLabel={tfLabel} digits={digits} symbol={symbol} risk={risk} />
-        : <p className="border-t border-border px-2 py-1.5 text-muted">Chưa có tín hiệu trên khung này.</p>)}
+        : <p className="border-t border-border px-2 py-1.5 text-muted">Chưa có tín hiệu {big ? "thuận xu hướng chính " : ""}trên khung này.</p>)}
       {open && tab === "history" && <ScalpHistory trades={trades} tfLabel={tfLabel} digits={digits} symbol={symbol} risk={risk} />}
-      {open && tab === "board" && <ScalpBoard symbol={symbol} trend={trend} right={right} mode={mode} />}
+      {open && tab === "board" && <ScalpBoard symbol={symbol} trend={trend} right={right} mode={mode} big={big} />}
       {open && tab === "risk" && <RiskForm symbol={symbol} />}
     </div>
   );
@@ -781,13 +782,15 @@ const NO_HLINES: { price: number; alert: boolean }[] = [];
  * The second chart beside the main one: its own symbol and timeframe (its own bars and live candle), the main
  * chart's look and, if chosen, its indicators. Drawings of that symbol are shown, not edited.
  */
-function SideChart({ split, onChange, onClose, onSwap, view, indicators, usdFactors, drawings }: {
+function SideChart({ split, onChange, onClose, onSwap, view, indicators, usdFactors, drawings, bigOn }: {
+  /** indicator signals only on the side of that symbol's main trend */ bigOn: boolean;
   split: SplitChart; onChange: (s: SplitChart) => void; onClose: () => void; onSwap: () => void;
   view: ChartView; indicators: ActiveIndicator[]; usdFactors: RefObject<Record<string, number>>; drawings: SymbolDrawings | undefined;
 }) {
   const info = SYMBOLS[split.symbol];
   const { data, loading, live, streamKey, step, key } = useBarsFeed(split.symbol, split.tf, usdFactors);
   const htf = useHtf(split.symbol, split.tf, view);
+  const gate = useGate(useBigTrend(split.symbol, bigOn), split.tf, bigOn);
   const hlines = useMemo(() => (drawings?.hlines ?? []).map((price) => ({ price, alert: false })), [drawings]);
   const bars = data?.bars ?? NO_BARS;
   return (
@@ -818,7 +821,7 @@ function SideChart({ split, onChange, onClose, onSwap, view, indicators, usdFact
         <PriceChart bars={bars} digits={info.digits} barSeconds={step} indicators={split.sameIndicators ? indicators : NO_INDICATORS}
           chartType={view.type} scaleMode={view.scale} magnet={false} style={view.style}
           hlines={hlines} shapes={drawings?.shapes ?? NO_SHAPES} hidden={false} selected={null} events={NO_EVENTS} auto={NO_AUTO} tradeMarkers={NO_MARKERS} tradeLines={NO_LINES}
-          tool={null} onAddLine={noop} onAddShape={noop} onSelect={noop} onChangeShape={noop} viewKey={key} htf={htf}
+          tool={null} onAddLine={noop} onAddShape={noop} onSelect={noop} onChangeShape={noop} viewKey={key} htf={htf} gate={gate}
           live={live} liveKey={streamKey} />
         {loading && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm text-muted">Đang tải {split.symbol}…</div>}
         {!loading && data?.error && <div className="absolute inset-0 grid place-items-center p-6 text-center text-sm text-down">{data.error}</div>}
@@ -924,6 +927,9 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const htf = useHtf(symbol, tf, view);
   // main trend for Upthrust / Spring and the confluence checklist: the next timeframe at least 4× larger
   const trendTf = autoHtf(tf);
+  // the main trend every signal has to follow (H4 and D1 together, W not against)
+  const big = useBigTrend(symbol, auto.bigTrend);
+  const gate = useGate(big, tf, auto.bigTrend);
   const trendBars = useTrendBars(symbol, auto.rejects || (auto.scalp && auto.scalpTrend === "main") ? trendTf : null);
 
   // ---------- copy-trade activity and economic calendar for this symbol ----------
@@ -1305,33 +1311,40 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const scalpBars = rawBars ?? NO_BARS;
   const scalpFound = useScalpBook({
     // perpetual prices that could not be converted to USD are another price series
-    bookKey: [symbol, tf, data?.source ?? "", (data?.factor ?? 1) === 1 ? "" : "usd", auto.scalpTrend, auto.scalpMode === "early" ? "early" : auto.scalpRight, sized ? "sized" : "3atr"].join("|"),
-    bars: scalpBars, ready: auto.scalp && !loading && !data?.error && (auto.scalpTrend !== "main" || !trendTf || !!trendBars),
+    bookKey: [symbol, tf, data?.source ?? "", (data?.factor ?? 1) === 1 ? "" : "usd", auto.scalpTrend, auto.scalpMode === "early" ? "early" : auto.scalpRight, sized ? "sized" : "3atr", ...(auto.bigTrend ? ["big"] : [])].join("|"),
+    bars: scalpBars, ready: auto.scalp && !loading && !data?.error && (auto.scalpTrend !== "main" || !trendTf || !!trendBars) && (!auto.bigTrend || (!!big && big !== "error")),
     // early entries only need the first pivot confirmed: 3 bars, as measured
-    mode: auto.scalpMode, right: auto.scalpMode === "early" ? 3 : auto.scalpRight, trend: auto.scalpTrend, main: scalpMain, maxRiskAtr: sized ? Infinity : 3,
+    mode: auto.scalpMode, right: auto.scalpMode === "early" ? 3 : auto.scalpRight, trend: auto.scalpTrend, main: scalpMain, gate, maxRiskAtr: sized ? Infinity : 3,
   });
   const found = useMemo(() => {
     const bs = rawBars ?? [];
+    // on the side of the main trend at that bar; what points nowhere (a doji, a triangle still forming) is no signal
+    const pass = (dir: number, time: number) => !gate || (dir !== 0 && gate(time) === dir);
+    // what the trend turned away, for the list of live signals left out
+    const off = { patterns: [] as ReturnType<typeof chartPatterns>, wedges: [] as ReturnType<typeof microWedges>, rejects: [] as ReturnType<typeof maRejections>, candles: [] as ReturnType<typeof candlestickPatterns> };
+    const keep = <T,>(list: T[], out: T[], ok: (x: T) => boolean) => list.filter((x) => ok(x) || (out.push(x), false));
+    const patternDir = (p: { status: string; bias: number }) => (p.status === "breakoutUp" ? 1 : p.status === "breakoutDown" ? -1 : p.bias);
     const periodLen = { day: 86400, week: 7 * 86400, month: 28 * 86400 };
     return {
-      patterns: auto.chart && bs.length ? chartPatterns(bs, { depth: auto.depth, max: 6 }) : [],
-      wedges: auto.wedges && bs.length ? microWedges(bs, { max: 3 }) : [],
+      off,
+      patterns: auto.chart && bs.length ? keep(chartPatterns(bs, { depth: auto.depth, max: 6 }), off.patterns, (p) => (p.status === "forming" && p.bias === 0) || pass(patternDir(p), p.end)) : [],
+      wedges: auto.wedges && bs.length ? keep(microWedges(bs, { max: 3 }), off.wedges, (w) => pass(w.bias, w.end)) : [],
       rejects: auto.rejects && bs.length
-        ? maRejections(bs, { period: auto.rejectMa, lookback: 400, max: 12, htfBars: trendBars ?? undefined, trendOnly: auto.rejectTrend })
+        ? keep(maRejections(bs, { period: auto.rejectMa, lookback: 400, max: 12, htfBars: trendBars ?? undefined, trendOnly: auto.rejectTrend }), off.rejects, (r) => pass(r.bias, r.zone.end))
           .filter((r) => r.stage !== "failed" || zoneStyleOf(layerStyleOf("rejects", auto.styles)).showFailed)
         : [],
       checklist: auto.rejects && bs.length ? confluenceChecklist(bs, { htfBars: trendBars ?? undefined }) : null,
       scalp: scalpFound,
       // markers only on the latest bars, and without marubozu (a strong bar, not a reversal), to keep the chart readable
-      candles: auto.candles && bs.length ? candlestickPatterns(bs).filter((c) => c.i >= bs.length - 80 && !c.kind.endsWith("Marubozu")) : [],
+      candles: auto.candles && bs.length ? keep(candlestickPatterns(bs).filter((c) => c.i >= bs.length - 80 && !c.kind.endsWith("Marubozu")), off.candles, (c) => pass(c.bias, c.time)) : [],
       levels: auto.levels && bs.length ? closeLevels(bs, { max: 6 }) : [],
       periods: auto.periods && bs.length ? periodCloses(bs).filter((p) => step < periodLen[p.period]) : [],
       sessions: auto.sessions && step <= 3600 ? sessionBoxes(bs, step) : [],
       elliott: auto.elliott && bs.length ? elliottWaves(bs, { depth: auto.depth, upOnly: auto.waveUpOnly }) : null,
       // the three newest structure breaks: the broken swing's level, from that swing to the bar that closed through it
-      breaks: auto.structure && bs.length ? structureRead(bs, { depth: auto.depth }).events.slice(-3) : [],
+      breaks: auto.structure && bs.length ? structureRead(bs, { depth: auto.depth }).events.filter((e) => pass(e.dir, e.time)).slice(-3) : [],
     };
-  }, [rawBars, auto, step, trendBars, scalpFound]);
+  }, [rawBars, auto, step, trendBars, scalpFound, gate]);
   const autoDraw = useMemo<AutoDraw>(() => {
     if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott && !found.breaks.length) return NO_AUTO;
     return {
@@ -1421,7 +1434,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const wedgeChips = found.wedges.filter((w) => w.stage !== "expired").slice(0, 3);
   const rejectChips = found.rejects.filter((r) => r.stage !== "failed").slice(0, 3);
   // what is live now, for the measured conclusion in the brief: only what did better than a coin on its timeframe counts
-  const measured = useMemo(() => {
+  const active = useMemo(() => {
     const rb = rawBars ?? [];
     return activeSignals({
       tf, tfLabel: tfInfo.label, read: boardRead, lastTime: rb.length ? rb[rb.length - 1].time : 0, bars: rb.length, fmt: (v) => fmt(v, info.digits),
@@ -1429,6 +1442,19 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
       scalp: found.scalp, elliott: found.elliott,
     });
   }, [rawBars, tf, tfInfo.label, boardRead, found, info.digits]);
+  // breaks on the other timeframes and the Elliott count are read whatever the trend: those against it stop here
+  const [measured, dropped] = useMemo(() => {
+    if (!auto.bigTrend) return [active, []];
+    if (!big || big === "error") return [[], []];
+    const ok = active.filter((a) => big.now(tfSeconds(a.tf)).dir === a.dir);
+    const rb = rawBars ?? [];
+    const away = activeSignals({
+      tf, tfLabel: tfInfo.label, read: [], lastTime: rb.length ? rb[rb.length - 1].time : 0, bars: rb.length, fmt: (v) => fmt(v, info.digits),
+      rejects: found.off.rejects, wedges: found.off.wedges, patterns: found.off.patterns, candle: found.off.candles.filter((c) => c.i >= rb.length - 3).at(-1),
+      scalp: [], elliott: null,
+    });
+    return [ok, [...away, ...active.filter((a) => !ok.includes(a))].map((a) => a.text)];
+  }, [active, auto.bigTrend, big, rawBars, tf, tfInfo.label, found, info.digits]);
   // the measured verdict of each kind of chip on the open timeframe
   const wedgeV = chipVerdict("wedge", tf), patternV = chipVerdict("pattern", tf), candleV = chipVerdict("candle", tf);
   const rejectV = (r: { bias: number; confluence: number }) => rejectStat(r.bias < 0 ? "upthrust" : "spring", tf, r.confluence);
@@ -1497,7 +1523,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const setW = (e: HTMLElement, px: number) => { e.style.width = `${px}px`; };
   const setH = (e: HTMLElement, px: number) => { e.style.height = `${px}px`; e.style.flex = "none"; };
   const rsiChart = (
-    <PriceChart bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators}
+    <PriceChart bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} gate={gate}
       chartType={view.type} scaleMode="normal" magnet={false} style={{ ...view.style, volume: false }}
       hlines={NO_HLINES} shapes={NO_SHAPES} hidden={false} selected={null} events={NO_EVENTS} auto={NO_AUTO} tradeMarkers={NO_MARKERS} tradeLines={NO_LINES} patternText={!textHidden}
       tool={null} onAddLine={noop} onAddShape={noop} onSelect={noop} onChangeShape={noop} viewKey={`${key}:rsi:${screen.rsiSync}`}
@@ -1516,7 +1542,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
   const dockItems = screen.panels.filter((p) => p.show).flatMap((p) => {
     if (p.id === "rsi") return rsiMode === "dock" ? [rsiBox(p.id, "", dockMode === "side" ? null : 240)] : [];
     if (!scalpOn) return [];
-    return [<ScalpPanel key={p.id} trades={found.scalp} tfLabel={tfInfo.label} digits={info.digits} floating={dockMode === "float"} symbol={symbol} trend={auto.scalpTrend} right={auto.scalpRight}
+    return [<ScalpPanel key={p.id} trades={found.scalp} tfLabel={tfInfo.label} digits={info.digits} floating={dockMode === "float"} symbol={symbol} big={auto.bigTrend} trend={auto.scalpTrend} right={auto.scalpRight}
       mode={auto.scalpMode} onMode={(m) => setAuto((a) => ({ ...a, scalpMode: m }))} />];
   });
   const rsiOwnSide = rsiMode === "own" && dockMode === "side";
@@ -1588,7 +1614,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
             );
           })}
         </ul>
-        <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tf={tf} tfLabel={tfInfo.label} measured={measured} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
+        <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tf={tf} tfLabel={tfInfo.label} measured={measured} bigOn={auto.bigTrend} big={big} dropped={dropped} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
           board={auto.structure && !loading && bars.length > 0 ? <StructureBoard tf={tf} read={boardRead} live={live} liveKey={streamKey} digits={info.digits} onPick={setTf} /> : null}
           read={boardRead} trend={trendRows} watchlist={watchlist} onTf={setTf}
           onPick={(m) => { setSymbol(m); setTool(null); setSelected(null); }} />
@@ -1806,6 +1832,12 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
               className={`rounded-md border px-2 py-1 text-xs hover:bg-panel-2 ${AUTO_LAYERS.some((l) => auto[l.key]) ? "border-accent/50 text-accent" : "border-border"}`}>🔍 Tự nhận diện</button>
             {autoMenu && (
               <div className="absolute right-0 z-20 mt-1 grid w-80 max-w-[90vw] gap-1.5 rounded-md border border-border bg-panel p-2 text-xs shadow-xl">
+                <label className="flex cursor-pointer items-start gap-2 rounded border border-accent/40 bg-accent/10 px-2 py-1.5"
+                  title="H4 và D1: EMA50 so với EMA200 và giá so với EMA200. W: giá đóng cửa so với EMA50 tuần. Mỗi tín hiệu được xét theo xu hướng lúc nến của nó đóng.">
+                  <input type="checkbox" className="mt-0.5" checked={auto.bigTrend} onChange={(e) => setAuto((a) => ({ ...a, bigTrend: e.target.checked }))} />
+                  <span><span className="block font-medium text-foreground">Chỉ tín hiệu thuận xu hướng chính (H4 · D1 · W)</span>
+                    <span className="text-muted">H4 và D1 cùng chiều, W không ngược. Chưa rõ xu hướng thì không hiện tín hiệu nào. Áp dụng cho mọi lớp dưới đây và các dấu trên RSI.</span></span>
+                </label>
                 {AUTO_LAYERS.map((l) => (
                   <div key={l.key} className="grid gap-1">
                     <div className="flex items-start gap-1">
@@ -2121,7 +2153,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
         {dockMode === "side" && screen.dockSide === "left" && dockPanels}
         {rsiOwnSide && screen.dockSide === "left" && rsiOwn}
         <div className={`relative min-w-0 flex-1 ${sz.chartH ? "min-h-0" : "h-[65vh] min-h-[420px] lg:h-auto"}`}>
-          <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} paneMode={rsiMode === "under" ? "all" : "price"} publishRange={chartRange}
+          <PriceChart ref={chartApi} bars={bars} digits={info.digits} barSeconds={tfSeconds(tf)} indicators={shownIndicators} gate={gate} paneMode={rsiMode === "under" ? "all" : "price"} publishRange={chartRange}
             crosshair={cross} crossId="main" hoverLines={auto.scalp ? scalpLines : undefined}
             chartType={view.type} scaleMode={view.scale} magnet={view.magnet} style={view.style}
             hlines={hlines} shapes={shapes} hidden={hidden} selected={selected} events={events} auto={indHidden ? NO_AUTO : autoDraw} tradeMarkers={chartMarkers} tradeLines={allLines} patternText={!textHidden} panePct={screen.panePct}
@@ -2136,7 +2168,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
         </div>
         {split && (
           <SideChart split={split} onChange={setSplit} onClose={() => setSplit(null)} onSwap={swapSplit}
-            view={view} indicators={indHidden ? NO_INDICATORS : indicators} usdFactors={usdFactors} drawings={drawings[split.symbol]} />
+            view={view} indicators={indHidden ? NO_INDICATORS : indicators} usdFactors={usdFactors} drawings={drawings[split.symbol]} bigOn={auto.bigTrend} />
         )}
         {rsiOwnSide && screen.dockSide === "right" && rsiOwn}
         {dockMode === "side" && screen.dockSide === "right" && dockPanels}
