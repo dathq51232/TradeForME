@@ -1,13 +1,13 @@
 "use client";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { TIMEFRAMES, tfSeconds } from "@qt/shared/market";
 import { phaseSummary, type PhaseSummary } from "@qt/core/phase";
 import { STRUCTURE_STATS, structureLive, structureReliable, structureSummary, type StructureSummary } from "@qt/core/structure";
 import { fetchBars } from "./feed";
 import type { LiveBarStore } from "./live-bar";
-import type { Bar, CandleBoxes, ChartHandle } from "./price-chart";
+import type { Bar } from "./price-chart";
 
-// Structure and phase of the open symbol on every timeframe at once, laid over the chart where no candle is:
+// Structure and phase of the open symbol on every timeframe at once, in the reading under the watchlist:
 //   - structure: the last swing low and high; a price under that low (a lower low) breaks the structure down, and is
 //     shown the moment the live price crosses it, on every timeframe;
 //   - the RSI's own structure beside it (its swing highs and lows, and their breaks), and whether a break came with
@@ -68,67 +68,6 @@ function useLivePrice(live: LiveBarStore, key: string) {
   return price && price.key === key ? price.v : null;
 }
 
-type Pos = { left: number; top: number };
-/**
- * Where a w×h box fits over the chart without covering a candle: the spot with the least candle under it, then the
- * highest one, then the one nearest the newest candles. The box it is in now is kept while it is still free, so the
- * panel only moves when the candles reach it.
- */
-export function freeSpot(b: CandleBoxes, w: number, h: number, cur: Pos | null): Pos {
-  const pad = 8, step = 16;
-  const maxX = Math.max(pad, b.width - w - pad), maxY = Math.max(pad, b.height - h - pad);
-  const lastX = b.cols.length ? b.cols[b.cols.length - 1].x : b.width;
-  const cover = (x: number, y: number) => {
-    let sum = 0;
-    for (const c of b.cols) {
-      if (c.x < x - 6 || c.x > x + w + 6) continue;
-      sum += Math.max(0, Math.min(c.bottom, y + h + 10) - Math.max(c.top, y - 10));
-    }
-    // the legend (prices and indicator names) in the top-left corner counts as taken
-    if (x < b.legend.w && y < b.legend.h) sum += 10_000;
-    return sum;
-  };
-  const score = (x: number, y: number) => cover(x, y) * 50 + y + Math.abs(x + w - lastX) * 0.25;
-  if (cur && cur.left <= maxX && cur.top <= maxY && cover(cur.left, cur.top) === 0) {
-    // stay, unless a clearly better (higher, nearer) free spot exists
-    let best = cur, bestScore = score(cur.left, cur.top) - 120;
-    for (let y = pad; y <= maxY; y += step) for (let x = pad; x <= maxX; x += step) {
-      const s = score(x, y);
-      if (s < bestScore) { best = { left: x, top: y }; bestScore = s; }
-    }
-    return best;
-  }
-  let best: Pos = { left: pad, top: Math.min(maxY, b.legend.h + pad) }, bestScore = Infinity;
-  for (let y = pad; y <= maxY; y += step) for (let x = pad; x <= maxX; x += step) {
-    const s = score(x, y);
-    if (s < bestScore) { best = { left: x, top: y }; bestScore = s; }
-  }
-  return best;
-}
-
-/** Keeps `box` on a free spot of the chart, checked again every second and whenever its size changes. */
-function useFreeSpot(chart: RefObject<ChartHandle | null>, box: RefObject<HTMLDivElement | null>, key: string) {
-  const [pos, setPos] = useState<Pos | null>(null);
-  // a plot too small to hold the whole table beside the candles: the board then shows its header and alerts only
-  const [small, setSmall] = useState(false);
-  const cur = useRef<Pos | null>(null);
-  useLayoutEffect(() => {
-    const place = () => {
-      const el = box.current, b = chart.current?.candleBoxes();
-      if (!el || !b) return;
-      setSmall(b.width < 640 || b.height < 420);
-      const next = freeSpot(b, el.offsetWidth, el.offsetHeight, cur.current);
-      if (!cur.current || next.left !== cur.current.left || next.top !== cur.current.top) { cur.current = next; setPos(next); }
-    };
-    cur.current = null;
-    place();
-    const first = setTimeout(place, 300);
-    const t = setInterval(place, 1000);
-    return () => { clearTimeout(first); clearInterval(t); };
-  }, [chart, box, key]);
-  return { pos, small };
-}
-
 type Row = { tf: string; label: string; state: "loading" | "error" | "short" | "ok"; phase: PhaseSummary | null; st: StructureSummary | null;
   /** the break in force: made by the live price right now, or by a recent bar; strong: the RSI is past 70 / 30 its way */
   brk: { dir: 1 | -1; kind: "bos" | "choch"; level: number; now: boolean; ago: number; strong: boolean } | null;
@@ -164,12 +103,10 @@ export function useStructureRead(symbol: string, tf: string, bars: Bar[], depth:
   }), [bars, fetched, tf, depth]);
 }
 
-export function StructureBoard({ symbol, tf, read, live, liveKey, digits, chart, onPick }: {
-  symbol: string; tf: string; read: BoardRead[]; live: LiveBarStore; liveKey: string; digits: number;
-  chart: RefObject<ChartHandle | null>; onPick: (tf: string) => void;
+export function StructureBoard({ tf, read, live, liveKey, digits, onPick }: {
+  tf: string; read: BoardRead[]; live: LiveBarStore; liveKey: string; digits: number; onPick: (tf: string) => void;
 }) {
-  // null: follow the chart's size (open on a roomy chart, header and alerts only on a small one)
-  const [picked, setOpen] = useState<boolean | null>(null);
+  const [open, setOpen] = useState(true);
   const price = useLivePrice(live, liveKey);
   const rows: Row[] = useMemo(() => read.map((r) => {
     const hit = price != null ? structureLive(r.st, price) : null;
@@ -185,13 +122,6 @@ export function StructureBoard({ symbol, tf, read, live, liveKey, digits, chart,
   const bigState = big.length === HIGHER.size && big.every((r) => r.phase!.state === big[0].phase!.state) ? big[0].phase!.state : null;
   const alerts = rows.filter((r) => r.brk);
   const down = alerts.filter((r) => r.brk!.dir < 0), up = alerts.filter((r) => r.brk!.dir > 0);
-
-  const box = useRef<HTMLDivElement>(null);
-  const [key, setKey] = useState("");
-  const { pos, small } = useFreeSpot(chart, box, key);
-  const open = picked ?? !small;
-  const nextKey = `${symbol}:${tf}:${open}:${alerts.length}`;
-  if (nextKey !== key) setKey(nextKey);
 
   const S = STRUCTURE_STATS;
   const smallTfs = BOARD_TFS.filter((t) => !structureReliable(t.tf)), bigTfs = BOARD_TFS.filter((t) => structureReliable(t.tf) && !S.byTf[t.tf]?.few);
@@ -220,25 +150,25 @@ export function StructureBoard({ symbol, tf, read, live, liveKey, digits, chart,
   };
 
   return (
-    <div ref={box} style={{ left: pos?.left ?? 8, top: pos?.top ?? 96, visibility: pos ? "visible" : "hidden" }}
-      className={`pointer-events-auto absolute z-10 max-w-[calc(100%-5rem)] rounded-md border border-border bg-panel/85 text-[11px] shadow-lg backdrop-blur-sm transition-[left,top] duration-500 ease-out ${open ? "w-[27rem]" : "w-64"}`}>
-      <button onClick={() => setOpen(!open)} className="flex w-full items-center justify-between gap-2 px-2 py-1 text-left"
-        title="Cấu trúc của nến, cấu trúc của RSI và giai đoạn của mã đang mở trên mọi khung. Bảng tự dời sang chỗ trống để không che nến.">
-        <span className="font-medium">Cấu trúc đa khung · {symbol}</span>
+    // the watchlist column can be narrow: the words beside the arrows show only where there is room (hover for all)
+    <div className="@container -mx-1 min-w-0 text-[11px]">
+      <button onClick={() => setOpen(!open)} className="flex w-full items-center justify-between gap-2 rounded px-1 py-1 text-left hover:bg-panel-2"
+        title="Cấu trúc của nến, cấu trúc của RSI và giai đoạn của mã đang mở trên mọi khung.">
+        <span className="font-medium">Cấu trúc đa khung</span>
         <span className="text-muted">
           <span className="text-up">▲{trendCount(1)}</span> <span className="text-down">▼{trendCount(-1)}</span> <span className="text-warn">◆{trendCount(0)}</span> {open ? "▾" : "▸"}
         </span>
       </button>
-      {(down.length > 0 || up.length > 0) && <div className="grid gap-1 px-2 pb-1">{alertLines(down, -1)}{alertLines(up, 1)}</div>}
+      {(down.length > 0 || up.length > 0) && <div className="grid gap-1 px-1 pb-1">{alertLines(down, -1)}{alertLines(up, 1)}</div>}
       {open && (
-        <div className="grid gap-1 border-t border-border px-2 py-1">
+        <div className="grid gap-1 px-1 pb-1">
           {bigState != null && (
             <p className={TONE[String(bigState) as keyof typeof TONE]}>Giai đoạn khung lớn (1H · 4H · 1D) cùng {bigState === 1 ? "Tăng" : bigState === -1 ? "Giảm" : "Sideway"}</p>
           )}
           <table className="w-full whitespace-nowrap">
             <thead>
               <tr className="text-left text-[10px] text-muted/80">
-                <th className="font-normal">Khung</th><th className="font-normal" title="Cấu trúc của nến: hướng theo đỉnh/đáy bị phá gần nhất">Nến</th><th className="font-normal">Mức gãy / giữ</th>
+                <th className="font-normal">Khung</th><th className="font-normal" title="Cấu trúc của nến: hướng theo đỉnh/đáy bị phá gần nhất"><span className="hidden @xs:inline">Nến</span></th><th className="font-normal" title="Mức vừa gãy / phá, hoặc đáy (đỉnh) đang giữ">Mức</th>
                 <th className="font-normal" title="RSI(14) và hướng cấu trúc của chính RSI (đỉnh/đáy RSI bị phá). “lệch”: ngược hướng cấu trúc nến. “mạnh”: RSI ≤ 30 khi gãy / ≥ 70 khi phá.">RSI</th>
                 <th className="text-right font-normal">Giai đoạn</th>
               </tr>
@@ -262,32 +192,32 @@ export function StructureBoard({ symbol, tf, read, live, liveKey, digits, chart,
                 return (
                   <tr key={r.tf} onClick={() => onPick(r.tf)} title={tip}
                     className={`cursor-pointer hover:bg-panel-2 ${brk ? (brk.dir < 0 ? "bg-down/10" : "bg-up/10") : r.tf === tf ? "bg-accent/10" : ""}`}>
-                    <td className="w-9 py-0.5 pr-1 font-medium">{r.label}</td>
+                    <td className="w-7 py-0.5 pr-1 font-medium">{r.label}</td>
                     {r.state !== "ok" ? (
                       <td colSpan={4} className="text-muted">{r.state === "loading" ? "đang tải…" : r.state === "error" ? "lỗi dữ liệu" : "chưa đủ nến"}</td>
                     ) : (
                       <>
-                        <td className={`pr-1 ${TONE[sk]}`}>{ARROW[sk]} {st?.label ?? "Chưa rõ"}</td>
+                        <td className={`pr-1 ${TONE[sk]}`}>{ARROW[sk]}<span className="hidden @xs:inline"> {st?.label ?? "Chưa rõ"}</span></td>
                         <td className="pr-1 font-mono">
                           {brk ? (
                             <span className={brk.dir < 0 ? "text-down" : "text-up"}>
-                              {brk.dir < 0 ? "gãy" : "phá"} {fmt(brk.level, digits)}
-                              <span className="ml-1 rounded bg-warn/20 px-1 font-sans text-[10px] text-warn" title={brk.now ? "Giá đang ở bên kia mức này ngay lúc này" : `${brk.ago} nến trước`}>{brk.now ? "lúc này" : `${brk.ago}n`}</span>
-                              {brk.kind === "choch" && <span className="ml-1 font-sans text-[10px] text-warn" title="Đổi chiều cấu trúc: lần phá này ngược với hướng cấu trúc trước đó">đảo</span>}
+                              <span className="hidden @xs:inline">{brk.dir < 0 ? "gãy" : "phá"} </span>{fmt(brk.level, digits)}
+                              <span className="ml-1 hidden rounded bg-warn/20 px-1 font-sans text-[10px] text-warn @xs:inline" title={brk.now ? "Giá đang ở bên kia mức này ngay lúc này" : `${brk.ago} nến trước`}>{brk.now ? "lúc này" : `${brk.ago}n`}</span>
+                              {brk.kind === "choch" && <span className="ml-1 hidden font-sans text-[10px] text-warn @xs:inline" title="Đổi chiều cấu trúc: lần phá này ngược với hướng cấu trúc trước đó">đảo</span>}
                             </span>
-                          ) : st?.low ? <span className="text-muted">đáy {fmt(st.low.price, digits)}</span>
-                            : st?.high ? <span className="text-muted">đỉnh {fmt(st.high.price, digits)}</span> : <span className="text-muted">—</span>}
+                          ) : st?.low ? <span className="text-muted"><span className="hidden @xs:inline">đáy </span>{fmt(st.low.price, digits)}</span>
+                            : st?.high ? <span className="text-muted"><span className="hidden @xs:inline">đỉnh </span>{fmt(st.high.price, digits)}</span> : <span className="text-muted">—</span>}
                         </td>
                         <td className={`pr-1 font-mono ${TONE[rk]}`}>
                           {rs && Number.isFinite(rs.value) ? (
                             <>
                               {ARROW[rk]}{rs.value.toFixed(0)}
-                              {brk?.strong ? <span className="ml-1 rounded bg-accent/20 px-1 font-sans text-[10px] text-accent">mạnh</span>
-                                : rs.agree === false && <span className="ml-1 font-sans text-[10px] text-muted">lệch</span>}
+                              {brk?.strong ? <span className="ml-1 hidden rounded bg-accent/20 px-1 font-sans text-[10px] text-accent @xs:inline">mạnh</span>
+                                : rs.agree === false && <span className="ml-1 hidden font-sans text-[10px] text-muted @xs:inline">lệch</span>}
                             </>
                           ) : <span className="text-muted">—</span>}
                         </td>
-                        <td className={`text-right ${pk ? TONE[pk] : "text-muted"}`}>{p && pk ? <>{ARROW[pk]} {p.label} <span className="font-mono text-muted">{p.bars}n</span></> : "—"}</td>
+                        <td className={`text-right ${pk ? TONE[pk] : "text-muted"}`}>{p && pk ? <><span className="hidden @xs:inline">{ARROW[pk]} </span>{p.label}<span className="hidden font-mono text-muted @3xs:inline"> {p.bars}n</span></> : "—"}</td>
                       </>
                     )}
                   </tr>

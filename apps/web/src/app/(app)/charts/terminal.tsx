@@ -96,7 +96,7 @@ const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "re
   { key: "levels", label: "Key level theo giá đóng cửa", hint: "Vùng giá nến hay đóng cửa và đảo chiều; nét đậm hơn = mạnh hơn" },
   { key: "periods", label: "Giá đóng cửa ngày/tuần/tháng trước", hint: "Theo lịch UTC" },
   { key: "sessions", label: "Phiên Sydney/Tokyo/London/New York", hint: "Khung cao-thấp của từng phiên (khung ≤ 1H) và giờ mở/đóng phiên" },
-  { key: "structure", label: "Cấu trúc đa khung: gãy đáy / phá đỉnh + giai đoạn", hint: "Bảng nổi trên biểu đồ (tự dời sang chỗ trống, không che nến): cấu trúc của nến, cấu trúc của RSI và giai đoạn của mã trên mọi khung. Khi giá xuống dưới đáy gần nhất (đáy sau thấp hơn đáy trước) thì báo gãy cấu trúc ngay theo giá đang chạy; trên biểu đồ kẻ mức bị gãy từ đáy cũ tới nến phá, kèm RSI lúc đó. Độ tin cậy ghi trong bảng là số đo trên gần 1 triệu nến thật. Độ nhạy theo mục Đỉnh/đáy" },
+  { key: "structure", label: "Cấu trúc đa khung: gãy đáy / phá đỉnh + giai đoạn", hint: "Bảng ở cột watchlist, trong phần nhận định: cấu trúc của nến, cấu trúc của RSI và giai đoạn của mã trên mọi khung. Khi giá xuống dưới đáy gần nhất (đáy sau thấp hơn đáy trước) thì báo gãy cấu trúc ngay theo giá đang chạy; trên biểu đồ kẻ mức bị gãy từ đáy cũ tới nến phá, kèm RSI lúc đó (chữ ẩn / hiện theo nút Aa). Độ tin cậy ghi trong bảng là số đo trên gần 1 triệu nến thật. Độ nhạy theo mục Đỉnh/đáy" },
   { key: "elliott", label: "Đếm sóng Elliott", hint: "Sóng đẩy (1)–(5) và điều chỉnh A-B-C gần nhất, theo 3 quy tắc cứng: sóng 2 không thủng đầu sóng 1, sóng 3 không ngắn nhất, sóng 4 không chồng vùng sóng 1. Độ nhạy theo mục Đỉnh/đáy" },
 ];
 /** Display settings for one detection layer: strength, line width, and for pattern lines their length. */
@@ -1585,6 +1585,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
           })}
         </ul>
         <LiveBrief live={live} liveKey={streamKey} symbol={symbol} tf={tf} tfLabel={tfInfo.label} measured={measured} bars={bars} digits={info.digits} elliott={found.elliott} quotes={quotes} checklist={briefChecklist}
+          board={auto.structure && !loading && bars.length > 0 ? <StructureBoard tf={tf} read={boardRead} live={live} liveKey={streamKey} digits={info.digits} onPick={setTf} /> : null}
           read={boardRead} trend={trendRows} watchlist={watchlist} onTf={setTf}
           onPick={(m) => { setSymbol(m); setTool(null); setSelected(null); }} />
         </div>
@@ -1792,7 +1793,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
           <TrendAlertsButton signedIn={signedIn} />
           </div>
           <button onClick={toggleTextHidden} aria-pressed={textHidden}
-            title={textHidden ? "Hiện lại chữ báo hiệu mô hình trên biểu đồ" : "Ẩn chữ báo hiệu mô hình (vai đầu vai, nhấn chìm, mục tiêu, Vol ×…); giữ mũi tên, chấm tròn và đường vẽ — rê chuột vào nến để xem tên"}
+            title={textHidden ? "Hiện lại chữ báo hiệu mô hình trên biểu đồ" : "Ẩn chữ báo hiệu mô hình (vai đầu vai, nhấn chìm, gãy đáy / phá đỉnh, mục tiêu, Vol ×…); giữ mũi tên, chấm tròn và đường vẽ — rê chuột vào nến để xem tên"}
             className={`rounded-md border px-2 py-1 text-xs hover:bg-panel-2 ${textHidden ? "border-border text-muted" : "border-accent/50 text-accent"}`}>
             {textHidden ? "Aa" : "Aa Chữ"}
           </button>
@@ -2123,9 +2124,6 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
             tool={tool} onAddLine={addLine} onAddShape={addShape} onSelect={setSelected} onChangeShape={changeShape} viewKey={key}
             live={live} liveKey={streamKey} htf={htf} />
           {dockMode === "float" && dockPanels}
-          {auto.structure && !indHidden && !loading && bars.length > 0 && (
-            <StructureBoard symbol={symbol} tf={tf} read={boardRead} live={live} liveKey={streamKey} digits={info.digits} chart={chartApi} onPick={setTf} />
-          )}
           {auto.scalp && !indHidden && <ScalpHoverCard cross={cross} trades={scalpTrades} step={scalpStep} tfLabel={tfInfo.label} digits={info.digits} />}
           {loading && <div className="absolute inset-0 grid place-items-center bg-background/60 text-sm text-muted">Đang tải {symbol}…</div>}
           {!loading && data?.error && (

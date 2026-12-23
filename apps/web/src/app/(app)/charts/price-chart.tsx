@@ -2,7 +2,7 @@
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import {
   createChart, createSeriesMarkers, CandlestickSeries, BarSeries, AreaSeries, HistogramSeries, LineSeries, PriceScaleMode, TickMarkType,
-  type IChartApi, type ISeriesApi, type IPriceLine, type UTCTimestamp, type SeriesMarker, type Time, type SeriesType, type LineStyle, type Logical,
+  type IChartApi, type ISeriesApi, type IPriceLine, type UTCTimestamp, type SeriesMarker, type Time, type SeriesType, type LineStyle,
 } from "lightweight-charts";
 import { BY_ID, compute } from "@qt/core/indicators";
 import { NO_LIVE, useLiveBar, withLive, type LiveBarStore } from "./live-bar";
@@ -90,14 +90,7 @@ export type ChartHandle = {
   /** Show the last `seconds` of history, or everything when null. */
   showRange: (seconds: number | null) => void;
   toLatest: () => void;
-  /**
-   * Where the visible candles are on screen (px inside the chart box): the plot's size without the price and time
-   * scales, each candle's column from high to low, and the legend's box. A panel laid over the chart uses it to
-   * stay off the candles.
-   */
-  candleBoxes: () => CandleBoxes | null;
 };
-export type CandleBoxes = { width: number; height: number; cols: { x: number; top: number; bottom: number }[]; legend: { w: number; h: number } };
 
 const C = { bg: "#0b0f17", grid: "#1a2230", text: "#8292a8", border: "#263244", up: "#00c087", down: "#f45b69", line: "#4f8cff" };
 export type { ChartStyle };
@@ -229,7 +222,6 @@ function PriceChartView(props: Props) {
   const panesOnly = paneMode === "panes";
   const paneFor = useRef("");
   const host = useRef<HTMLDivElement>(null);
-  const legend = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const main = useRef<ISeriesApi<SeriesType> | null>(null);
   const overlay = useRef<ChartOverlay>(new ChartOverlay());
@@ -278,20 +270,6 @@ function PriceChartView(props: Props) {
       c.timeScale().setVisibleLogicalRange({ from, to: bs.length - 1 + 5 });
     },
     toLatest: () => chart.current?.timeScale().scrollToRealTime(),
-    candleBoxes: () => {
-      const c = chart.current, sr = main.current, el = host.current, { bars: bs } = live.current;
-      if (!c || !sr || !el || !bs.length) return null;
-      const ts = c.timeScale(), r = ts.getVisibleLogicalRange();
-      if (!r) return null;
-      const height = c.panes()[0]?.getHeight() ?? el.clientHeight;
-      const cols: CandleBoxes["cols"] = [];
-      for (let i = Math.max(0, Math.floor(r.from)); i <= Math.min(bs.length - 1, Math.ceil(r.to)); i++) {
-        const x = ts.logicalToCoordinate(i as Logical), top = sr.priceToCoordinate(bs[i].high), bottom = sr.priceToCoordinate(bs[i].low);
-        if (x != null && top != null && bottom != null) cols.push({ x, top, bottom });
-      }
-      const lg = legend.current;
-      return { width: ts.width(), height, cols, legend: { w: lg ? lg.offsetWidth + 8 : 0, h: lg ? lg.offsetHeight + 4 : 0 } };
-    },
   }), []);
 
   // create once
@@ -848,7 +826,7 @@ function PriceChartView(props: Props) {
         </div>
       )}
       {bar && (
-        <div ref={legend} className={`pointer-events-none absolute left-2 top-1 z-10 max-w-[calc(100%-5rem)] font-mono text-[11px] leading-4 ${style.bg === "light" ? "text-slate-800" : ""}`}>
+        <div className={`pointer-events-none absolute left-2 top-1 z-10 max-w-[calc(100%-5rem)] font-mono text-[11px] leading-4 ${style.bg === "light" ? "text-slate-800" : ""}`}>
           {!panesOnly && <div className="flex flex-wrap gap-x-2">
             {chartType === "line" || chartType === "area" ? (
               <span>C <span className={tone}>{fmtNum(bar.close, digits)}</span></span>
