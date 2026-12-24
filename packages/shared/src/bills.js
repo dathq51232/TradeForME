@@ -62,7 +62,7 @@ const iso = (y, m, d) => {
   return y >= 2000 && y <= 2100 && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : undefined;
 };
 /** "YYYY-MM-DD" from a date cell, "24/12/2026" or "2026-12-24"; null when empty, undefined when unreadable. */
-function parseDate(v) {
+export function parseDate(v) {
   if (blank(v)) return null;
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? undefined : iso(v.getUTCFullYear(), v.getUTCMonth() + 1, v.getUTCDate());
   const s = String(v).trim();

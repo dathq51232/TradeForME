@@ -23,7 +23,7 @@ declare module "@qt/shared/bills" {
   export type Bill = BillPeriod & {
     id: string; customer_id: string; name: string; phone: string; area: string; code: string; provider: string | null; seq: number;
     amount: number; kwh: number | null; invoice_no: string; issued_on: string | null; due_on: string | null; pay_status: PayStatus;
-    status_source: "import" | "manual" | null; status_at: string | null; voided: boolean; updated_at: string;
+    status_source: "import" | "manual" | "lookup" | null; status_at: string | null; voided: boolean; updated_at: string;
   };
   export type ImportData = {
     code: string; name: string; phone: string; address: string; area: string; provider: string; year?: number; month?: number; seq?: number;
@@ -51,6 +51,27 @@ declare module "@qt/shared/bills" {
   export function toTable(bills: Bill[]): string;
   export function toCodes(bills: Bill[]): string;
   export function toText(bills: Bill[]): string;
+}
+
+declare module "@qt/shared/bill-lookup" {
+  import type { ImportData, PayStatus } from "@qt/shared/bills";
+  /** due: owes the listed bills; none: nothing owed was found; unsure: the code or the bill is in doubt; setup: our AppotaPay account was refused */
+  export type LookupState = "due" | "paid" | "none" | "unsure" | "failed" | "setup";
+  export type LookupBill = { year: number; month: number; amount: number; invoice_no: string; issued_on: string | null; due_on: string | null };
+  /** unread: bills whose amount or month could not be read; other: a different account code named in the answer */
+  export type Answer = { code: string; state: LookupState; message: string; name: string; address: string; bills: LookupBill[]; unread: number; other: string };
+  export type StoredBill = { year: number; month: number; seq: number; amount: number; invoice_no: string; pay_status: PayStatus; status_at: string | null; voided: boolean };
+  /** One entry of the RPC bill_lookup_known. */
+  export type KnownAccount = { code: string; name: string; bills: StoredBill[] };
+  export type LookupRow = { data: ImportData & { year: number; month: number; seq: number; amount: number; status: PayStatus }; was?: StoredBill; kind: "new" | "changed" | "same" | "conflict" };
+  export type LookupMode = "sandbox" | "production";
+  export type LookupResponse = { mode: LookupMode | "off"; answers: Answer[] };
+  export type LookupConfig = { mode: LookupMode; partner: string; key: string; secret: string };
+  export const MAX_CODES: number;
+  export function splitCodes(text: string): { codes: string[]; bad: string[] };
+  export function readConfig(env: Record<string, string | undefined>): LookupConfig | null;
+  export function lookupCodes(cfg: LookupConfig, codes: string[]): Promise<Answer[]>;
+  export function compare(answer: Answer, known: KnownAccount | undefined): LookupRow[];
 }
 
 declare module "@qt/shared/market" {
