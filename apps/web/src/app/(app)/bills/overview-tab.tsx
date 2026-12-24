@@ -32,7 +32,7 @@ export function OverviewTab({ call, version, data, today, go }: TabProps & { dat
         <Kpi label="Điện lực: chưa thanh toán" value={vnd(p.unpaid)} sub={`${p.unpaid_n} hóa đơn`} tone={p.unpaid_n ? "down" : undefined} />
         <Kpi label="Chưa xác minh" value={vnd(p.unknown)} sub={`${p.unknown_n} hóa đơn chưa rõ đã trả hay chưa`} tone={p.unknown_n ? "warn" : undefined} />
       </div>
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Panel title="Theo tháng" action={
           <button type="button" onClick={() => go("bills", "open")} className="text-xs text-accent hover:underline">
             Chưa trả hoặc chưa rõ, mọi tháng: {openAll.n} · {vnd(openAll.sum)} ›

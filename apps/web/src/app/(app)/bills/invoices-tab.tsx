@@ -7,6 +7,7 @@ import { useLoad, vnd, when } from "./data";
 import { saveBills } from "./excel";
 import { Copy, PAGE, Pager, Status, field, small } from "./parts";
 
+const SOURCE = { import: "File Excel", manual: "Bạn đánh dấu", lookup: "AppotaPay" };
 type Filter = "all" | PayStatus | "voided";
 const parseView = (v: string): View => { const [year, month] = v.split("-").map(Number); return v === "open" ? "open" : { year, month }; };
 const viewKey = (v: View) => (v === "open" ? "open" : `${v.year}-${v.month}`);
@@ -125,7 +126,7 @@ export function InvoicesTab({ call, version, run, view, setView, periods, today 
                       <td className={`${td} text-right tabular-nums text-muted`}>{b.kwh?.toLocaleString("vi-VN") ?? "—"}</td>
                       <td className={`${td} whitespace-nowrap text-muted`}>{b.due_on?.split("-").reverse().join("/") ?? "—"}</td>
                       <td className={td}>{b.voided ? <Badge tone="warn">Đã bỏ</Badge> : <Status of={b.pay_status} />}</td>
-                      <td className={`${td} text-xs text-muted`}>{b.status_at ? <>{b.status_source === "manual" ? "Bạn đánh dấu" : "File Excel"}<div>{when(b.status_at)}</div></> : "—"}</td>
+                      <td className={`${td} text-xs text-muted`}>{b.status_at ? <>{SOURCE[b.status_source ?? "import"]}<div>{when(b.status_at)}</div></> : "—"}</td>
                     </tr>
                   ))}
                 </tbody>
