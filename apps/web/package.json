@@ -19,7 +19,9 @@
     "next": "16.4.6",
     "react": "19.3.0",
     "react-dom": "19.3.0",
-    "server-only": "^0.0.1"
+    "read-excel-file": "9.3.27",
+    "server-only": "^0.0.1",
+    "write-excel-file": "4.1.18"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "4.3.3",

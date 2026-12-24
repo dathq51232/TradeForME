@@ -4,7 +4,7 @@ import { MEMBER_HOME, forMembers, memberOf } from "@/lib/member";
 import { isSupabaseConfigured, supabaseEnv } from "./env";
 
 /** Routes that need a signed-in user: everything but the front page and /login. */
-export const PROTECTED = ["/charts", "/stats", "/backtest", "/dashboard", "/accounts", "/copy", "/radar", "/admin"];
+export const PROTECTED = ["/charts", "/stats", "/backtest", "/dashboard", "/accounts", "/copy", "/radar", "/admin", "/bills"];
 
 /** Refreshes the Supabase session cookie on every request and guards protected routes. */
 export async function updateSession(request: NextRequest) {

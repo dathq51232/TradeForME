@@ -9,7 +9,8 @@
     "./copytrade": "./src/copytrade.js",
     "./news": "./src/news.js",
     "./market": "./src/market.js",
-    "./member-code": "./src/member-code.js"
+    "./member-code": "./src/member-code.js",
+    "./bills": "./src/bills.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\""
