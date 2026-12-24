@@ -45,6 +45,10 @@ declare module "@qt/shared/bills" {
   export function parseSheet(sheet: SheetCell[][], fallback: BillPeriod | null): Parsed;
   export function keyOf(r: { code: string; year?: number; month?: number; seq?: number }): string;
   export function outcome(data: ImportData, known: KnownBill | undefined): "new" | "changed" | "same" | "restored" | "account" | "customer";
+  export type Entry = { code: string; name: string; phone: string; address: string };
+  export type EntryCheck = { state: "empty" | "ok" | "stored" | "error"; note: string; data?: ImportData };
+  export function splitPaste(text: string): string[][] | null;
+  export function checkEntries(rows: Entry[], stored: ReadonlyMap<string, string>): EntryCheck[];
   export function totals(bills: Pick<Bill, "id" | "amount" | "pay_status" | "voided">[]): Totals;
   export function periodLabel(b: BillPeriod & { seq?: number }): string;
   export function toSheet(bills: Bill[]): (string | number | null)[][];

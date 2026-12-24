@@ -93,6 +93,40 @@ export function parseCode(v) {
   return /^[A-Z0-9]{4,20}$/.test(s) ? s : null;
 }
 
+// The letter after P names the power company.
+const BY_LETTER = { A: "EVNNPC", B: "EVNSPC", C: "EVNCPC", D: "EVNHANOI", E: "EVNHCMC" };
+const EVN_CODE = /^P[A-Z]\d{11}$/;
+
+/** Codes typed or pasted as lines, spreadsheet cells or a list, as rows of cells; null when it is one plain value. */
+export function splitPaste(text) {
+  const s = String(text).replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+  if (/[\n\t]/.test(s)) return s.split("\n").map((l) => l.split("\t").map((c) => c.trim())).filter((r) => r.some(Boolean));
+  const parts = s.split(/[\s,;]+/).filter(Boolean);
+  return parts.length > 1 && parts.every((p) => EVN_CODE.test(p.toUpperCase())) ? parts.map((p) => [p]) : null;
+}
+
+/**
+ * Rows of the entry form ({code, name, phone, address}) before saving. `stored`: customer name by code.
+ * Each: { state: "empty" | "ok" | "stored" | "error", note, data? }; only the data of "ok" rows may be sent.
+ */
+export function checkEntries(rows, stored) {
+  const seen = new Set();
+  return rows.map((r) => {
+    if (Object.values(r).every(blank)) return { state: "empty", note: "" };
+    if (blank(r.code)) return { state: "error", note: "Thiếu mã khách hàng" };
+    const code = parseCode(r.code);
+    if (!code) return { state: "error", note: "Mã chỉ gồm chữ và số, từ 4 đến 20 ký tự" };
+    if (seen.has(code)) return { state: "error", note: "Mã này đã nhập ở dòng trên" };
+    seen.add(code);
+    if (stored.has(code)) return { state: "stored", note: `Đã lưu trước đó: ${stored.get(code)}` };
+    const usual = EVN_CODE.test(code);
+    return {
+      state: "ok", note: usual ? "" : "Kiểm tra lại: mã EVN thường gồm P, một chữ và 11 số",
+      data: { code, name: text(r.name, 200), phone: parsePhone(r.phone), address: text(r.address, 400), area: "", provider: (usual && BY_LETTER[code[1]]) || "" },
+    };
+  });
+}
+
 /** Digits with the leading 0 that Excel drops from numbers; other text is kept as typed. */
 export function parsePhone(v) {
   if (blank(v)) return "";
@@ -150,7 +184,7 @@ export function parseSheet(sheet, fallback) {
     const errors = [], warnings = [];
     const code = parseCode(get("code"));
     if (!code) errors.push(blank(get("code")) ? "Thiếu mã điện" : `Mã điện không hợp lệ: ${text(get("code"), 30)}`);
-    else if (!/^P[A-Z]\d{11}$/.test(code)) warnings.push("Mã khác dạng thường gặp của EVN (P, một chữ và 11 số)");
+    else if (!EVN_CODE.test(code)) warnings.push("Mã khác dạng thường gặp của EVN (P, một chữ và 11 số)");
 
     const provider = parseProvider(get("provider"));
     if (provider === undefined) warnings.push(`Không nhận ra đơn vị điện lực “${text(get("provider"), 40)}”, để trống`);

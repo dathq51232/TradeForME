@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { outcome, parseMoney, parsePeriod, parsePhone, parseSheet, toCodes, toSheet, toTable, toText, totals } from "../src/bills.js";
+import { checkEntries, outcome, parseMoney, parsePeriod, parsePhone, parseSheet, splitPaste, toCodes, toSheet, toTable, toText, totals } from "../src/bills.js";
 
 const DEC = { year: 2026, month: 12 };
 
@@ -106,4 +106,22 @@ test("copied text: bare digits in tables, no formulas, the total last", () => {
   assert.equal(toCodes(list), "PE1\t850000\nPE2\t1250000");
   assert.match(toTable(list).split("\n")[2], /^'=HYPERLINK\(1\) x\tPE2\t12\/2026\t1250000\t/);
   assert.match(toText(list), /TỔNG 2 hóa đơn: 2\.100\.000đ$/);
+});
+
+test("codes typed or pasted into the entry boxes", () => {
+  assert.equal(splitPaste("PB00000000001"), null);
+  assert.equal(splitPaste("PB00 0000 00001"), null, "one code with spaces stays one value");
+  assert.equal(splitPaste("Nguyễn Văn A"), null);
+  assert.deepEqual(splitPaste("PB00000000001, pb00000000002"), [["PB00000000001"], ["pb00000000002"]]);
+  assert.deepEqual(splitPaste("PB00000000001\r\n\r\nPB00000000002\r\n"), [["PB00000000001"], ["PB00000000002"]]);
+  assert.deepEqual(splitPaste("PB00000000001\tLê A\t\tThôn 1"), [["PB00000000001", "Lê A", "", "Thôn 1"]]);
+  const e = (code, more = {}) => ({ code, name: "", phone: "", address: "", ...more });
+  const got = checkEntries([e("pb000 00000001", { name: " Lê  A ", phone: "912345678" }), e(""), e("PB00000000001"), e("", { name: "B" }), e("x!"), e("PE00000000009"), e("AB1234")],
+    new Map([["PE00000000009", "Trần C"]]));
+  assert.deepEqual(got.map((r) => r.state), ["ok", "empty", "error", "error", "error", "stored", "ok"]);
+  assert.deepEqual(got[0].data, { code: "PB00000000001", name: "Lê A", phone: "0912345678", address: "", area: "", provider: "EVNSPC" });
+  assert.match(got[5].note, /Trần C/);
+  assert.match(got[6].note, /Kiểm tra lại/);
+  assert.equal(got[6].data.provider, "");
+  assert.ok(got.every((r) => !r.data || !("amount" in r.data)), "an account without a bill, never a 0-dong bill");
 });

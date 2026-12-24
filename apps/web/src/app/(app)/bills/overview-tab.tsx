@@ -17,8 +17,11 @@ export function OverviewTab({ call, version, data, today, go }: TabProps & { dat
   if (!p) {
     return (
       <Empty>
-        {data.accounts ? `Đã có ${data.accounts} mã điện, chưa có hóa đơn nào.` : "Chưa có dữ liệu."} Nhập file Excel danh sách khách hàng hoặc hóa đơn để bắt đầu.
-        <span className="mt-3 block"><button type="button" onClick={() => go("import")} className={btn.primary}>Nhập Excel</button></span>
+        {data.accounts ? `Đã có ${data.accounts} mã điện, chưa có hóa đơn nào.` : "Chưa có dữ liệu."} Nhập mã khách hàng, hoặc nhập file Excel danh sách khách hàng hay hóa đơn.
+        <span className="mt-3 flex flex-wrap justify-center gap-2">
+          <button type="button" onClick={() => go("customers")} className={btn.primary}>Nhập mã khách hàng</button>
+          <button type="button" onClick={() => go("import")} className={btn.ghost}>Nhập Excel</button>
+        </span>
       </Empty>
     );
   }
