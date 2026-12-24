@@ -44,8 +44,12 @@ export default function AppLayout({ children }: { children: ReactNode }) {
 }
 
 async function Menu() {
-  const { data } = await (await createClient()).auth.getClaims();
-  return <Sidebar member={memberOf(data?.claims) != null} />;
+  const supabase = await createClient();
+  const { data } = await supabase.auth.getClaims();
+  const member = memberOf(data?.claims) != null;
+  // only decides what the menu lists; the pages and the database check for themselves
+  const { data: admin } = !data?.claims?.sub || member ? { data: false } : await supabase.rpc("is_admin");
+  return <Sidebar member={member} admin={admin === true} />;
 }
 
 async function TopBar() {

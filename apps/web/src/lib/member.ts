@@ -1,8 +1,8 @@
 // Members: accounts that signed in with a code from an admin (supabase/migrations/*_member_codes.sql).
 import { memberLabel } from "@qt/shared/member-code";
 
-/** Pages built on MT5 accounts and copy trading, and the admin's: not for members. */
-const NOT_FOR_MEMBERS = ["/dashboard", "/accounts", "/copy", "/admin"];
+/** Pages built on MT5 accounts and copy trading, and the admin's (users, electricity bills): not for members. */
+const NOT_FOR_MEMBERS = ["/dashboard", "/accounts", "/copy", "/admin", "/bills"];
 export const MEMBER_HOME = "/charts";
 /** Where the link of a "forgot password" email ends up. */
 export const NEW_PASSWORD = "/login/new-password";

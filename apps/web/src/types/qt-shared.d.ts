@@ -16,6 +16,43 @@ declare module "@qt/shared/member-code" {
   export function memberLabel(no: number): string;
 }
 
+declare module "@qt/shared/bills" {
+  export type PayStatus = "unknown" | "unpaid" | "paid";
+  export type BillPeriod = { year: number; month: number };
+  /** One entry of the RPC bill_list. */
+  export type Bill = BillPeriod & {
+    id: string; customer_id: string; name: string; phone: string; area: string; code: string; provider: string | null; seq: number;
+    amount: number; kwh: number | null; invoice_no: string; issued_on: string | null; due_on: string | null; pay_status: PayStatus;
+    status_source: "import" | "manual" | null; status_at: string | null; voided: boolean; updated_at: string;
+  };
+  export type ImportData = {
+    code: string; name: string; phone: string; address: string; area: string; provider: string; year?: number; month?: number; seq?: number;
+    amount?: number; kwh?: number | null; invoice_no?: string; issued_on?: string | null; due_on?: string | null; status?: PayStatus | null;
+  };
+  export type ImportRow = { line: number; data: ImportData; errors: string[]; warnings: string[] };
+  export type KnownBill = BillPeriod & { code: string; seq: number; name: string; amount: number | null; pay_status: PayStatus | null; voided: boolean };
+  export type Parsed = { error: string } | { error?: undefined; rows: ImportRow[]; cols: Record<string, number>; ignored: string[] };
+  export type Totals = { n: number; total: number; paid_n: number; paid: number; unpaid_n: number; unpaid: number; unknown_n: number; unknown: number };
+  export type SheetCell = string | number | boolean | Date | null;
+  export const PROVIDERS: Record<string, string>;
+  export const PAY_STATUS: Record<PayStatus, string>;
+  export const FIELD_LABEL: Record<string, string>;
+  export const MAX_ROWS: number;
+  export function plain(v: unknown): string;
+  export function parseCode(v: unknown): string | null;
+  export function parsePhone(v: unknown): string;
+  export function findHeader(sheet: SheetCell[][]): { row: number; cols: Record<string, number>; ignored: string[] } | null;
+  export function parseSheet(sheet: SheetCell[][], fallback: BillPeriod | null): Parsed;
+  export function keyOf(r: { code: string; year?: number; month?: number; seq?: number }): string;
+  export function outcome(data: ImportData, known: KnownBill | undefined): "new" | "changed" | "same" | "restored" | "account" | "customer";
+  export function totals(bills: Pick<Bill, "id" | "amount" | "pay_status" | "voided">[]): Totals;
+  export function periodLabel(b: BillPeriod & { seq?: number }): string;
+  export function toSheet(bills: Bill[]): (string | number | null)[][];
+  export function toTable(bills: Bill[]): string;
+  export function toCodes(bills: Bill[]): string;
+  export function toText(bills: Bill[]): string;
+}
+
 declare module "@qt/shared/market" {
   export type SymbolInfo = {
     name: string; group: string; digits: number;
