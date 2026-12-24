@@ -3,6 +3,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { PAY_STATUS, PROVIDERS, parseCode, parsePhone, periodLabel, plain, type PayStatus } from "@qt/shared/bills";
 import { Badge, Empty, Notice, Panel, btn, td, th } from "@/components/ui";
 import type { TabProps } from "./bills-app";
+import { CodeEntry } from "./code-entry";
 import { useLoad, vnd, when, type Call, type Customer } from "./data";
 import { PAGE, Pager, Status, field, small } from "./parts";
 
@@ -14,7 +15,7 @@ export function CustomersTab({ call, version, run }: TabProps) {
   const [edit, setEdit] = useState<Customer | null>(null);
   const [open, setOpen] = useState<string | null>(null);
   const args = useMemo(() => (version >= 0 ? {} : null), [version]);
-  const { data, error } = useLoad<Customer[]>(call, "bill_customer_list", args);
+  const { data, error, stale } = useLoad<Customer[]>(call, "bill_customer_list", args);
   const shown = useMemo(() => {
     const s = plain(q), bare = s.replace(/ /g, "");
     return (data ?? []).filter((c) => !s || plain(`${c.name} ${c.area} ${c.address}`).includes(s) || c.phone.replace(/\D/g, "").includes(bare)
@@ -23,6 +24,7 @@ export function CustomersTab({ call, version, run }: TabProps) {
   const at = Math.min(page, Math.max(0, Math.ceil(shown.length / PAGE) - 1));
   return (
     <>
+      <CodeEntry call={call} run={run} customers={stale ? undefined : data} />
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <input type="search" aria-label="Tìm khách hàng" placeholder="Tìm tên, mã điện, điện thoại, địa chỉ" value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} className={`${field} min-w-60 flex-1`} />
         <button type="button" onClick={() => setEdit(NEW)} className={btn.primary}>Thêm khách hàng</button>
@@ -30,7 +32,7 @@ export function CustomersTab({ call, version, run }: TabProps) {
       {edit && <Editor key={edit.id} of={edit} close={() => setEdit(null)} save={(p) => run(() => call("bill_save_customer", { p }), () => `Đã lưu ${String(p.name)}.`)} />}
       {error && <Notice tone="down">{error}</Notice>}
       {!data ? !error && <p className="text-sm text-muted">Đang tải…</p> : !shown.length ? (
-        <Empty>{data.length ? "Không có khách hàng nào khớp." : "Chưa có khách hàng. Nhập từ Excel hoặc thêm từng người."}</Empty>
+        <Empty>{data.length ? "Không có khách hàng nào khớp." : "Chưa có khách hàng. Nhập mã vào các ô ở trên, hoặc nhập từ Excel."}</Empty>
       ) : (
         <div className="overflow-x-auto rounded-lg border border-border bg-panel">
           <table className="w-full min-w-[820px] text-sm">
