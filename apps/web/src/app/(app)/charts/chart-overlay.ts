@@ -7,6 +7,8 @@ import type {
   SeriesType, Time, Logical, PrimitivePaneViewZOrder,
 } from "lightweight-charts";
 
+import { PHASE_COLOR, type PhaseSegment, type PhaseSpan } from "@qt/core/phase";
+
 export type Pt = { t: number; p: number };
 export type ShapeKind = "trend" | "ray" | "hray" | "vline" | "rect" | "fib" | "fibext" | "channel" | "measure" | "position" | "text";
 /** a, b, c: the clicked points (c only for 3-point tools); text: the note of a text shape. */
@@ -173,7 +175,7 @@ function span(seconds: number): string {
 }
 
 /** Display settings of one automatic-reading layer (saved in the layout). */
-export type LayerKey = "chart" | "wedges" | "rejects" | "scalp" | "levels" | "periods" | "sessions" | "elliott" | "structure";
+export type LayerKey = "chart" | "wedges" | "rejects" | "scalp" | "levels" | "periods" | "sessions" | "elliott" | "structure" | "phase";
 export type LayerStyle = {
   /** 0.1-1, multiplies the layer's own transparency */ opacity: number;
   /** 0.5-3, multiplies its line widths */ width: number;
@@ -208,7 +210,7 @@ export const LAYER_DEFAULTS: Partial<Record<LayerKey, Partial<LayerStyle>>> = { 
 /** A layer's style: its defaults, then what the user set. */
 export const layerStyleOf = (k: LayerKey, styles?: Partial<Record<LayerKey, LayerStyle>>): LayerStyle =>
   ({ ...LAYER_STYLE_DEFAULT, ...LAYER_DEFAULTS[k], ...styles?.[k] });
-export const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott", "structure"];
+export const LAYER_KEYS: LayerKey[] = ["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott", "structure", "phase"];
 const LINE_DASHES = new Set<string>(["solid", "dashed", "dotted"]);
 const clamp = (v: unknown, lo: number, hi: number, d: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d);
 const isHex = (v: unknown): v is string => typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
@@ -276,7 +278,19 @@ export type AutoDraw = {
     /** the line through the ends of waves 2 and 4: a close beyond it after wave 5 confirms the impulse is over */
     line24?: { a: Pt; b: Pt; broken: boolean | null } | null;
   } | null;
+  /** Market phase: the open timeframe's spans, the price levels that would end the running one, and the strip. */
+  phase?: PhaseDraw | null;
 };
+export type PhaseDraw = {
+  spans: PhaseSpan[];
+  levels: { price: number; label: string; dir: 1 | -1 }[];
+  /** the strip along the bottom, one row per timeframe, smallest first; a segment with end null runs to the last bar */
+  rows: { label: string; segs: (PhaseSegment & { text?: string })[] }[];
+  /** close of the newest bar */ end: number;
+};
+const PHASE_ROW = 12;
+/** Height in px of a phase strip of `rows` rows, which the volume and the candles are lifted by. */
+export const phaseStripHeight = (rows: number) => (rows ? rows * PHASE_ROW + 2 : 0);
 export const NO_AUTO: AutoDraw = { patterns: [], levels: [], sessions: [], waves: null };
 /** Higher-timeframe candles drawn behind the chart's own: each spans its start..end in the chart's time. */
 export type HtfDraw = { label: string; up: string; down: string; opacity: number; candles: { time: number; end: number; open: number; high: number; low: number; close: number }[] };
@@ -303,6 +317,9 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   patternText = true;
   index = new TimeIndex([], 3600);
   digits = 2;
+  /** the chart's background and text colours, behind and on the phase strip */
+  stripBg = "#0b0f17";
+  stripInk = "#8292a8";
   private chart: IChartApi | null = null;
   private series: ISeriesApi<SeriesType> | null = null;
   private request: (() => void) | null = null;
@@ -313,7 +330,7 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
     this.request = p.requestUpdate;
   }
   detached() { this.chart = null; this.series = null; this.request = null; }
-  update(patch: Partial<Pick<ChartOverlay, "shapes" | "preview" | "selected" | "hidden" | "events" | "auto" | "htf" | "index" | "digits" | "patternText">>) {
+  update(patch: Partial<Pick<ChartOverlay, "shapes" | "preview" | "selected" | "hidden" | "events" | "auto" | "htf" | "index" | "digits" | "patternText" | "stripBg" | "stripInk">>) {
     Object.assign(this, patch);
     this.request?.();
   }
@@ -440,11 +457,11 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
   // (higher-timeframe candles, session boxes) stay behind the candles and indicators. "top" is over the series: in
   // it, drawBackground (key levels, news lines) goes first and draw (patterns, waves, drawings) last.
   private under: IPrimitivePaneRenderer = {
-    draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawHtf(s); this.drawSessions(s); }),
+    draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawPhase(s); this.drawHtf(s); this.drawSessions(s); }),
   };
   private renderer: IPrimitivePaneRenderer = {
     draw: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawPatterns(s); this.drawZones(s); this.drawScalp(s); this.drawWaves(s); this.drawShapes(s); }),
-    drawBackground: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawLevels(s); this.drawEvents(s); }),
+    drawBackground: (target) => (target as unknown as Target).useMediaCoordinateSpace((s) => { this.drawLevels(s); this.drawEvents(s); this.drawPhaseStrip(s); }),
   };
   private underView: IPrimitivePaneView = { zOrder: (): PrimitivePaneViewZOrder => "bottom", renderer: () => this.under };
   private view: IPrimitivePaneView = { zOrder: (): PrimitivePaneViewZOrder => "top", renderer: () => this.renderer };
@@ -485,6 +502,98 @@ export class ChartOverlay implements ISeriesPrimitive<Time> {
         ctx.globalAlpha = 0.85 * op;
         ctx.fillText(`${h.label} ${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%`, x1 + pad + 2, yh - 4);
       }
+    });
+    ctx.restore();
+  }
+
+  /**
+   * Market phase of the open timeframe, behind the candles: a wave is a light wash over its bars with the stop that
+   * follows it, a sideways a grey box from its high to its low; then the levels that would end the running phase.
+   */
+  private drawPhase({ context: ctx, mediaSize }: Media) {
+    const ph = this.auto.phase;
+    if (!ph?.spans.length || !this.chart) return;
+    const st = this.style("phase"), half = this.chart.timeScale().options().barSpacing / 2;
+    ctx.save();
+    for (const s of ph.spans) {
+      const xa = this.x(s.start), xb = this.x(s.end);
+      if (xa == null || xb == null || xb < 0 || xa - half > mediaSize.width) continue;
+      const x1 = xa - half, w = xb - xa, color = PHASE_COLOR[String(s.state)];
+      ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = st.width;
+      if (s.state === 0) {
+        const yh = this.y(s.high), yl = this.y(s.low);
+        if (yh == null || yl == null) continue;
+        ctx.globalAlpha = 0.12 * st.opacity;
+        ctx.fillRect(x1, yh, w, yl - yh);
+        ctx.globalAlpha = 0.6 * st.opacity;
+        ctx.setLineDash(layerDash(st, [2, 3]));
+        ctx.beginPath(); ctx.moveTo(x1, yh); ctx.lineTo(x1 + w, yh); ctx.moveTo(x1, yl); ctx.lineTo(x1 + w, yl); ctx.stroke();
+        continue;
+      }
+      ctx.globalAlpha = 0.09 * st.opacity;
+      ctx.fillRect(x1, 0, w, mediaSize.height);
+      ctx.globalAlpha = 0.75 * st.opacity;
+      ctx.setLineDash(layerDash(st, [4, 3]));
+      ctx.beginPath();
+      s.stops.forEach((q, k) => {
+        const x = this.x(q.t), y = this.y(q.p);
+        if (x == null || y == null) return;
+        if (k) ctx.lineTo(x - half, y); else ctx.moveTo(x - half, y);
+        ctx.lineTo(x + half, y);
+      });
+      ctx.stroke();
+    }
+    ctx.lineWidth = st.width;
+    const from = Math.min((this.x(ph.end) ?? 0) - half, mediaSize.width - 20);
+    for (const l of ph.levels) {
+      const y = this.y(l.price);
+      if (y == null) continue;
+      ctx.strokeStyle = PHASE_COLOR[String(l.dir)];
+      ctx.globalAlpha = 0.8 * st.opacity;
+      ctx.setLineDash(layerDash(st, [4, 3]));
+      ctx.beginPath(); ctx.moveTo(from, y); ctx.lineTo(mediaSize.width, y); ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /** Over the candles: what each level means, and the strip along the bottom with the phase of every timeframe. */
+  private drawPhaseStrip({ context: ctx, mediaSize }: Media) {
+    const ph = this.auto.phase;
+    if (!ph?.rows.length || !this.chart) return;
+    const st = this.style("phase"), half = this.chart.timeScale().options().barSpacing / 2, tag = 34;
+    const top = mediaSize.height - phaseStripHeight(ph.rows.length);
+    ctx.save();
+    ctx.font = "10px system-ui, sans-serif";
+    for (const l of ph.levels) {
+      const y = this.y(l.price);
+      if (y == null || y < 0 || y > top) continue;
+      const w = ctx.measureText(l.label).width + 8;
+      this.label(ctx, l.label, mediaSize.width - w - 2, Math.min(top - 5, l.dir > 0 ? y - 6 : y + 14), PHASE_COLOR[String(l.dir)], this.stripBg);
+    }
+    ctx.font = "9px system-ui, sans-serif";
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = this.stripBg;
+    ctx.fillRect(0, top, mediaSize.width, mediaSize.height - top);
+    ph.rows.forEach((r, k) => {
+      const y = top + 2 + k * PHASE_ROW, h = PHASE_ROW - 2, mid = y + h / 2 + 0.5;
+      for (const s of r.segs) {
+        const xa = this.x(s.start), xb = this.x(s.end ?? ph.end);
+        if (xa == null || xb == null) continue;
+        const x1 = Math.max(tag, xa - half), x2 = Math.min(mediaSize.width, xb - half);
+        if (x2 - x1 < 0.5) continue;
+        ctx.fillStyle = PHASE_COLOR[String(s.state)];
+        ctx.globalAlpha = (s.state === 0 ? 0.3 : 0.75) * Math.max(0.4, st.opacity);
+        ctx.fillRect(x1, y, Math.max(1, x2 - x1 - 1), h);
+        if (s.text && ctx.measureText(s.text).width + 8 < x2 - x1) {
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = s.state === 0 ? this.stripInk : "#ffffff";
+          ctx.fillText(s.text, x1 + 4, mid);
+        }
+      }
+      const now = r.segs[r.segs.length - 1];
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = now ? PHASE_COLOR[String(now.state)] : this.stripInk;
+      ctx.fillText(`${now ? (now.state > 0 ? "▲" : now.state < 0 ? "▼" : "◆") : "…"} ${r.label}`, 3, mid);
     });
     ctx.restore();
   }

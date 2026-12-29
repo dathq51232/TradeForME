@@ -143,6 +143,10 @@ declare module "@qt/core/phase" {
   };
   export function phaseSummary(bars: Bar[], opts?: PhaseOptions): PhaseSummary | null;
   export function eventText(e: PhaseEvent): string;
+  export type PhaseSpan = { state: Phase; start: number; end: number; live: boolean; bars: number; high: number; low: number; change: number; stops: { t: number; p: number }[] };
+  export function phaseSpans(bars: Bar[], step: number, opts?: PhaseOptions): PhaseSpan[];
+  export type PhaseSegment = { state: Phase; start: number; end: number | null };
+  export function phaseStrip(bars: Bar[], step: number, opts?: PhaseOptions): PhaseSegment[];
 }
 
 declare module "@qt/core/structure" {

@@ -180,3 +180,50 @@ export function eventText(e) {
   if (e.type === "breakDown") return "Phá vỡ ↓ · Giảm";
   return `Hết sóng ${e.type === "endUp" ? "tăng" : "giảm"} → Sideway (${END_REASON[e.reason] ?? e.reason})`;
 }
+
+/**
+ * The phases of a chart as spans to draw, oldest first, the last one still running (`live`):
+ * start/end unix seconds (end = where the next span starts, or the close of the newest bar), high/low traded inside,
+ * change from its first bar's open to its last close, and for a wave the stop on each bar that followed it.
+ * @param step seconds per bar
+ */
+export function phaseSpans(bars, step, opts = {}) {
+  const { state, trail } = marketPhase(bars, opts);
+  const out = [];
+  for (let i = 0; i < bars.length; i++) {
+    const s = state[i], b = bars[i];
+    if (!finite(s)) continue;
+    let cur = out[out.length - 1];
+    if (!cur || cur.state !== s) {
+      if (cur) cur.end = b.time;
+      cur = { state: s, start: b.time, end: b.time + step, live: false, bars: 0, high: -Infinity, low: Infinity, open: b.open, change: 0, stops: [] };
+      out.push(cur);
+    }
+    cur.end = b.time + step;
+    cur.bars++;
+    cur.high = Math.max(cur.high, b.high);
+    cur.low = Math.min(cur.low, b.low);
+    cur.change = cur.open ? (b.close - cur.open) / cur.open : 0;
+    if (s !== 0 && finite(trail[i])) cur.stops.push({ t: b.time, p: trail[i] });
+  }
+  if (out.length) out[out.length - 1].live = true;
+  return out.map(({ open: _open, ...x }) => x);
+}
+
+/**
+ * The phases of a bigger timeframe as they were known at the time, for a strip under a smaller chart: a bar's phase
+ * counts from its close, not its open, and the bar still forming is left out, so the strip never shows a phase before
+ * it could be read. The last segment has end null: it holds until a new bar closes.
+ */
+export function phaseStrip(bars, step, opts = {}) {
+  const closed = bars.slice(0, -1);
+  const { state } = marketPhase(closed, opts);
+  const out = [];
+  closed.forEach((b, i) => {
+    const s = state[i], known = b.time + step;
+    if (!finite(s) || out[out.length - 1]?.state === s) return;
+    if (out.length) out[out.length - 1].end = known;
+    out.push({ state: s, start: known, end: null });
+  });
+  return out;
+}

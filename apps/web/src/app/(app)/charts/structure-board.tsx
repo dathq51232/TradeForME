@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useState } from "react";
 import { TIMEFRAMES, tfSeconds } from "@qt/shared/market";
-import { phaseSummary, type PhaseSummary } from "@qt/core/phase";
+import { phaseStrip, phaseSummary, type PhaseSegment, type PhaseSummary } from "@qt/core/phase";
 import { STRUCTURE_STATS, structureLive, structureReliable, structureSummary, type StructureSummary } from "@qt/core/structure";
 import { fetchBars } from "./feed";
 import type { LiveBarStore } from "./live-bar";
@@ -85,6 +85,8 @@ function groupRate(tfs: string[]) {
 
 export type BoardRead = {
   tf: string; label: string; state: "loading" | "error" | "ok" | "short"; phase: PhaseSummary | null; st: StructureSummary | null;
+  /** its phases as they were known at the time, for the strip under a smaller chart */
+  strip: PhaseSegment[];
   /** open time of the newest bar read (the forming candle), 0 before any */
   lastTime: number;
 };
@@ -96,10 +98,10 @@ export function useStructureRead(symbol: string, tf: string, bars: Bar[], depth:
   const fetched = useBoardBars(symbol, tf);
   return useMemo(() => BOARD_TFS.map(({ tf: t, label }): BoardRead => {
     const src = t === tf ? bars : fetched[t];
-    if (src === undefined) return { tf: t, label, state: "loading", phase: null, st: null, lastTime: 0 };
-    if (src === "error") return { tf: t, label, state: "error", phase: null, st: null, lastTime: 0 };
+    if (src === undefined) return { tf: t, label, state: "loading", phase: null, st: null, strip: [], lastTime: 0 };
+    if (src === "error") return { tf: t, label, state: "error", phase: null, st: null, strip: [], lastTime: 0 };
     const phase = phaseSummary(src), st = structureSummary(src, { depth });
-    return { tf: t, label, state: phase || st?.breaks ? "ok" : "short", phase, st, lastTime: src.length ? src[src.length - 1].time : 0 };
+    return { tf: t, label, state: phase || st?.breaks ? "ok" : "short", phase, st, strip: phaseStrip(src, tfSeconds(t)), lastTime: src.length ? src[src.length - 1].time : 0 };
   }), [bars, fetched, tf, depth]);
 }
 
