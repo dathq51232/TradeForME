@@ -15,6 +15,7 @@ import { TrendAlertsButton } from "./trend-alerts";
 import { MarketBrief, TREND_MARKETS, TrendChip, useTrendBoard } from "./market-brief";
 import { useLiveBar, withLive, type LiveBarStore, type LiveState } from "./live-bar";
 import { StructureBoard, useStructureRead } from "./structure-board";
+import { PHASE_DEFAULTS, PHASE_LABEL, phaseSpans, phaseSummary } from "@qt/core/phase";
 import { followMt5, mt5Factor, useMt5 } from "./mt5-price";
 import { structureRead } from "@qt/core/structure";
 import { elliottPredictions } from "@qt/core/signal-test";
@@ -40,7 +41,7 @@ export type ChartView = { type: ChartType; scale: ScaleMode; magnet: boolean; st
 /** A second chart beside the main one: its own symbol and timeframe, the main chart's look. */
 export type SplitChart = { symbol: string; tf: string; sameIndicators: boolean };
 /** Automatic chart reading: which layers are on, and pivot strength (bars each side) for chart patterns. */
-export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; /** wait for the RSI pivot, or enter on its candle */ scalpMode: ScalpMode; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; /** draw fainter the layers whose signals did no better than a coin on the open timeframe */ dimCoin: boolean; /** only signals on the side of the main trend: H4 and D1 together, W not against */ bigTrend: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
+export type AutoSettings = { chart: boolean; wedges: boolean; rejects: boolean; rejectMa: number; rejectTrend: boolean; scalp: boolean; scalpTrend: "ema" | "main" | "off"; /** wait for the RSI pivot, or enter on its candle */ scalpMode: ScalpMode; scalpRight: number; scalpPanels: boolean; candles: boolean; levels: boolean; periods: boolean; sessions: boolean; elliott: boolean; structure: boolean; /** market phases drawn on the chart */ phase: boolean; /** draw fainter the layers whose signals did no better than a coin on the open timeframe */ dimCoin: boolean; /** only signals on the side of the main trend: H4 and D1 together, W not against */ bigTrend: boolean; waveUpOnly: boolean; waveColor: string; depth: number; styles: Partial<Record<LayerKey, LayerStyle>> };
 export type LayoutState = { symbol: string; tf: string; indicators: ActiveIndicator[]; overlays: Overlays; view: ChartView; auto: AutoSettings; split: SplitChart | null };
 export type SymbolDrawings = { id: string; hlines: number[]; shapes: Shape[] };
 export type PriceAlert = { id: string; symbol: string; price: number; op: "above" | "below" };
@@ -99,6 +100,7 @@ const AUTO_LAYERS: { key: Exclude<keyof AutoSettings, "depth" | "rejectMa" | "re
   { key: "periods", label: "Giá đóng cửa ngày/tuần/tháng trước", hint: "Theo lịch UTC" },
   { key: "sessions", label: "Phiên Sydney/Tokyo/London/New York", hint: "Khung cao-thấp của từng phiên (khung ≤ 1H) và giờ mở/đóng phiên" },
   { key: "structure", label: "Cấu trúc đa khung: gãy đáy / phá đỉnh + giai đoạn", hint: "Bảng ở cột watchlist, trong phần nhận định: cấu trúc của nến, cấu trúc của RSI và giai đoạn của mã trên mọi khung. Khi giá xuống dưới đáy gần nhất (đáy sau thấp hơn đáy trước) thì báo gãy cấu trúc ngay theo giá đang chạy; trên biểu đồ kẻ mức bị gãy từ đáy cũ tới nến phá, kèm RSI lúc đó (chữ ẩn / hiện theo nút Aa). Độ tin cậy ghi trong bảng là số đo trên gần 1 triệu nến thật. Độ nhạy theo mục Đỉnh/đáy" },
+  { key: "phase", label: "Giai đoạn thị trường trên biểu đồ", hint: "Nền xanh / đỏ là sóng tăng / giảm kèm đường dừng sóng, khung xám là sideway, và mức giá mà nến đóng cửa vượt qua thì giai đoạn hiện tại kết thúc. Dải ở đáy biểu đồ cho biết giai đoạn của khung đang mở và các khung 1H, 4H, 1D lớn hơn tại từng thời điểm (khung lớn chỉ tính từ lúc nến của nó đóng). Để đọc bối cảnh, không phải tín hiệu vào lệnh" },
   { key: "elliott", label: "Đếm sóng Elliott", hint: "Sóng đẩy (1)–(5) và điều chỉnh A-B-C gần nhất, theo 3 quy tắc cứng: sóng 2 không thủng đầu sóng 1, sóng 3 không ngắn nhất, sóng 4 không chồng vùng sóng 1. Độ nhạy theo mục Đỉnh/đáy" },
 ];
 /** Display settings for one detection layer: strength, line width, and for pattern lines their length. */
@@ -127,7 +129,7 @@ function LayerStyleControls({ k, value, onChange }: { k: LayerKey; value: LayerS
         </label>
       )}
       {/* Elliott has its own colour choice (Màu sóng); the others take one colour for all their lines and labels */}
-      {k !== "elliott" && (
+      {k !== "elliott" && k !== "phase" && (
         <div className={row} title="Một màu cho mọi đường và nhãn của lớp này; bỏ chọn để dùng màu riêng của lớp (theo hướng tăng/giảm, theo phiên…)">
           <span className="text-muted">Màu</span>
           <label className="flex cursor-pointer items-center gap-1.5">
@@ -575,7 +577,9 @@ function OutputStyleControls({ ind, onChange }: { ind: ActiveIndicator; onChange
     </div>
   );
 }
-const STYLED_LAYERS = new Set<string>(["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott"]);
+const STYLED_LAYERS = new Set<string>(["chart", "wedges", "rejects", "scalp", "levels", "periods", "sessions", "elliott", "phase"]);
+/** Bigger timeframes shown in the phase strip under the chart. */
+const PHASE_ROWS = new Set(["1h", "4h", "1D"]);
 const REJECT_MAS = [50, 100, 200];
 const DEPTHS = [{ v: 3, label: "Nhạy" }, { v: 5, label: "Vừa" }, { v: 8, label: "Chặt" }];
 const STATUS_VI: Record<string, string> = { forming: "đang hình thành", ready: "sẵn sàng phá", breakoutUp: "đã phá lên", breakoutDown: "đã phá xuống", failed: "thất bại", expired: "hết hiệu lực" };
@@ -1345,9 +1349,36 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
       breaks: auto.structure && bs.length ? structureRead(bs, { depth: auto.depth }).events.filter((e) => pass(e.dir, e.time)).slice(-3) : [],
     };
   }, [rawBars, auto, step, trendBars, scalpFound, gate]);
-  const autoDraw = useMemo<AutoDraw>(() => {
-    if (!found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott && !found.breaks.length) return NO_AUTO;
+  // the market phases: the open timeframe's spans, what would end the running one, and the bigger timeframes' strip
+  const phaseDraw = useMemo<AutoDraw["phase"]>(() => {
+    const bs = rawBars ?? [];
+    if (!auto.phase || !bs.length) return null;
+    const spans = phaseSpans(bs, step), now = phaseSummary(bs);
+    if (!spans.length || !now) return null;
+    const buf = PHASE_DEFAULTS.breakAtr * now.atr;
+    const pc = (v: number) => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(2)}%`;
     return {
+      spans, end: bs[bs.length - 1].time + step,
+      levels: now.state === 0
+        ? now.boxHi == null || now.boxLo == null ? [] : [
+          { price: now.boxHi + buf, dir: 1 as const, label: `Phá lên > ${fmt(now.boxHi + buf, info.digits)}` },
+          { price: now.boxLo - buf, dir: -1 as const, label: `Phá xuống < ${fmt(now.boxLo - buf, info.digits)}` },
+        ]
+        : now.stop == null ? [] : [{
+          price: now.stop, dir: (now.state > 0 ? -1 : 1) as 1 | -1,
+          label: `Hết sóng ${now.state > 0 ? "tăng" : "giảm"} ${now.state > 0 ? "<" : ">"} ${fmt(now.stop, info.digits)}`,
+        }],
+      rows: [
+        { label: tfInfo.label, segs: spans.map((s) => ({ state: s.state, start: s.start, end: s.end, text: `${PHASE_LABEL[String(s.state)]} · ${s.bars} nến${s.state ? ` · ${pc(s.change)}` : ""}` })) },
+        ...boardRead.filter((r) => PHASE_ROWS.has(r.tf) && tfSeconds(r.tf) > step)
+          .map((r) => ({ label: r.label, segs: r.strip.map((s) => ({ ...s, text: PHASE_LABEL[String(s.state)] })) })),
+      ],
+    };
+  }, [auto.phase, rawBars, step, boardRead, info.digits, tfInfo.label]);
+  const autoDraw = useMemo<AutoDraw>(() => {
+    if (!phaseDraw && !found.patterns.length && !found.wedges.length && !found.rejects.length && !found.scalp.length && !found.levels.length && !found.periods.length && !found.sessions.length && !found.elliott && !found.breaks.length) return NO_AUTO;
+    return {
+      phase: phaseDraw,
       // a layer whose signals did no better than a coin on this timeframe is drawn fainter (signal-stats)
       styles: auto.dimCoin ? dimLayers(auto.styles, tf) : auto.styles,
       // the three newest patterns that still matter; older ones stay listed only while they are recent
@@ -1395,7 +1426,7 @@ export function ChartTerminal({ initial, signedIn, copyTrade = signedIn }: { ini
         },
       },
     };
-  }, [found, info.digits, auto.waveColor, auto.styles, auto.rejectMa, auto.dimCoin, tf, tfInfo.label]);
+  }, [found, phaseDraw, info.digits, auto.waveColor, auto.styles, auto.rejectMa, auto.dimCoin, tf, tfInfo.label]);
   // the scalp signal under the crosshair: vertical lines through its two pivots and the signal bar, on the price chart
   // and the RSI chart alike, so a divergence on RSI lines up straight with its candles
   const scalpTrades = found.scalp;

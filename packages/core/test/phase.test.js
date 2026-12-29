@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { marketPhase, phaseSummary, eventText } from "../src/phase.js";
+import { marketPhase, phaseSpans, phaseStrip, phaseSummary, eventText } from "../src/phase.js";
 import { compute } from "../src/indicators.js";
 
 const btc = JSON.parse(readFileSync(new URL("./fixtures/btc-1d.json", import.meta.url), "utf8"));
@@ -109,4 +109,37 @@ test("summary and indicator", () => {
   assert.equal(out.background.length, btc.length);
   assert.match(out.status.at(-1).text, /nến$/);
   assert.equal(compute("phase", btc, { shade: "Không" }).background, undefined);
+});
+
+test("spans cover the chart without gaps and agree with the phase of every bar", () => {
+  const r = marketPhase(btc), spans = phaseSpans(btc, day);
+  assert.ok(spans.length > 5);
+  spans.forEach((s, k) => {
+    if (k) { assert.equal(spans[k - 1].end, s.start); assert.notEqual(spans[k - 1].state, s.state); }
+    const inside = btc.filter((b) => b.time >= s.start && b.time < s.end);
+    assert.equal(inside.length, s.bars);
+    assert.equal(s.high, Math.max(...inside.map((b) => b.high)));
+    assert.equal(s.low, Math.min(...inside.map((b) => b.low)));
+    assert.ok(inside.every((b) => r.state[btc.indexOf(b)] === s.state));
+    assert.equal(s.stops.length, s.state === 0 ? 0 : s.bars);
+  });
+  assert.deepEqual(spans.map((s) => s.live), spans.map((_, k) => k === spans.length - 1));
+  assert.equal(spans.at(-1).state, phaseSummary(btc).state);
+  assert.equal(spans.at(-1).bars, phaseSummary(btc).bars);
+  assert.deepEqual(phaseSpans([], day), []);
+});
+
+test("a strip shows a bigger bar's phase only from its close, and history does not change as bars arrive", () => {
+  const all = phaseStrip(btc, day), r = marketPhase(btc);
+  const at = (strip, t) => strip.findLast((s) => s.start <= t && (s.end == null || t < s.end))?.state;
+  btc.slice(0, -1).forEach((b, i) => {
+    if (Number.isNaN(r.state[i])) return;
+    assert.equal(at(all, b.time + day), r.state[i]);          // from its close
+    if (i && !Number.isNaN(r.state[i - 1])) assert.equal(at(all, b.time + day - 1), r.state[i - 1]); // not a second before
+  });
+  const cut = btc.length - 60, early = phaseStrip(btc.slice(0, cut), day), known = btc[cut - 1].time;
+  for (const s of early) assert.equal(at(all, s.start), s.state);
+  assert.equal(at(all, known), early.at(-1).state);
+  assert.equal(all.at(-1).end, null);
+  assert.deepEqual(phaseStrip([], day), []);
 });

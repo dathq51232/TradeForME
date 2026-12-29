@@ -8,7 +8,7 @@ import { BY_ID, compute } from "@qt/core/indicators";
 import { NO_LIVE, useLiveBar, withLive, type LiveBarStore } from "./live-bar";
 import { htfCandles } from "./feed";
 import { PaneBoxes, asBoxes } from "./pane-boxes";
-import { ChartOverlay, PRICE_LINE_DEFAULT, SHAPE_POINTS, STATUS_TEXT, TimeIndex, chartTheme, luminance, type OutputStyle, type ChartTheme, type AutoDraw, type ChartStyle, type HandlePart, type ChartEvent, type Pt, type Shape, type ShapeKind } from "./chart-overlay";
+import { ChartOverlay, phaseStripHeight, PRICE_LINE_DEFAULT, SHAPE_POINTS, STATUS_TEXT, TimeIndex, chartTheme, luminance, type OutputStyle, type ChartTheme, type AutoDraw, type ChartStyle, type HandlePart, type ChartEvent, type Pt, type Shape, type ShapeKind } from "./chart-overlay";
 
 export type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
 
@@ -584,6 +584,7 @@ function PriceChartView(props: Props) {
     overlay.current.update({ preview: null });
   }, [tool]);
 
+  const phaseRows = panesOnly ? 0 : auto.phase?.rows.length ?? 0;
   // prices + indicators + markers
   useEffect(() => {
     const c = chart.current, s = main.current;
@@ -599,7 +600,7 @@ function PriceChartView(props: Props) {
     // place. Rebuilding every series and pane on each tick is what made the chart stutter.
     const n = bars.length;
     const deps: unknown[] = [s, index, chartType, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, digits, panePct, paneMode,
-      JSON.stringify(tradeMarkers), JSON.stringify(auto.patterns), indicators, computed.length];
+      JSON.stringify(tradeMarkers), JSON.stringify(auto.patterns), indicators, computed.length, phaseRows];
     const marks = markSignature(computed, n);
     const prev = built.current;
     if (prev && n > 1 && prev.bars.length === n && prev.bars[n - 2] === bars[n - 2] && prev.bars[n - 1].time === bars[n - 1].time
@@ -629,18 +630,20 @@ function PriceChartView(props: Props) {
     overlay.current.update({ index });
     const feeds: Feed[] = [];
 
+    // the phase strip takes the bottom of the pane: volume and candles stand above it
+    const strip = phaseRows ? Math.min(0.2, phaseStripHeight(phaseRows) / Math.max(200, c.panes()[0].getHeight())) : 0;
     // volume bars along the bottom fifth of the price pane, on their own hidden scale
     if (style.volume) {
       if (!vol.current) {
         vol.current = c.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false }, 0);
-        c.priceScale("vol", 0).applyOptions({ scaleMargins: { top: 0.82, bottom: 0 }, visible: false });
       }
+      c.priceScale("vol", 0).applyOptions({ scaleMargins: { top: 0.82 - strip, bottom: strip }, visible: false });
       vol.current.setData(bars.map(volPoint));
     } else if (vol.current) {
       c.removeSeries(vol.current);
       vol.current = null;
     }
-    c.priceScale("right", 0).applyOptions({ scaleMargins: { top: 0.1, bottom: style.volume ? 0.22 : 0.08 } });
+    c.priceScale("right", 0).applyOptions({ scaleMargins: { top: 0.1, bottom: (style.volume ? 0.22 : 0.08) + strip } });
 
     // indicator panes are rebuilt on every update; keep the heights the user dragged them to
     const heights = c.panes().slice(1).map((p) => p.getStretchFactor());
@@ -766,8 +769,9 @@ function PriceChartView(props: Props) {
       fittedFor.current = viewKey;
     }
     built.current = { deps, bars, marks, feeds };
-  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits, panePct, paneMode, panesOnly, followRange]);
+  }, [bars, display, index, computed, indicators, chartType, tradeMarkers, viewKey, style.volume, style.up, style.down, style.bg, theme, patternText, auto.patterns, digits, panePct, paneMode, panesOnly, followRange, phaseRows]);
 
+  useEffect(() => { overlay.current.update({ stripBg: theme.bg, stripInk: theme.text }); }, [theme]);
   useEffect(() => { overlay.current.update({ shapes, hidden, selected }); }, [shapes, hidden, selected]);
   useEffect(() => { overlay.current.update({ events }); }, [events]);
 
