@@ -10,7 +10,8 @@
     "./news": "./src/news.js",
     "./market": "./src/market.js",
     "./member-code": "./src/member-code.js",
-    "./bills": "./src/bills.js"
+    "./bills": "./src/bills.js",
+    "./bill-lookup": "./src/bill-lookup.js"
   },
   "scripts": {
     "test": "node --test \"test/*.test.js\""

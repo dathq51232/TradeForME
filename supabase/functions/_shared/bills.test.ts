@@ -32,7 +32,8 @@ before(async () => {
 test("only an admin gets in: not a manager, not signed out, and nobody writes to the tables directly", async () => {
   await load([bill("PE01000000001", 850000, { phone: "0912345678", status: "unpaid" })]);
   for (const f of ["bill_list()", "bill_customer_list()", "bill_overview()", "bill_missing(2026, 12)", `bill_customer_history('${BOB}')`,
-    "bill_import_check('[]')", "bill_import('', '[]')", "bill_save_customer('{}')", "bill_set_status('{}', 'paid')", "bill_set_void('{}', true)", "bill_note_export(1, 1)"]) {
+    "bill_import_check('[]')", "bill_import('', '[]')", "bill_save_customer('{}')", "bill_set_status('{}', 'paid')", "bill_set_void('{}', true)", "bill_note_export(1, 1)",
+    "bill_lookup_known('{}')", "bill_lookup_save('[]')"]) {
     await assert.rejects(as(BOB, `select public.${f}`), /Chỉ admin/, f);
   }
   for (const t of ["bill_customers", "bill_accounts", "bill_imports", "bill_invoices", "bill_invoice_log"]) {
@@ -122,4 +123,21 @@ test("2,000 customers go in and come back in one call each", async () => {
   const all = await list("2026, 10");
   assert.equal(all.length, 2000);
   assert.equal(all.reduce((a, b) => a + Number(b.amount), 0), 2000 * 100000 + (1999 * 2000) / 2);
+});
+
+test("a looked-up bill is stored, confirmed again and marked paid; its source and time say so", async () => {
+  const code = "PB00000000077", save = (amount: number, status: string) => call<Record<string, number>>("bill_lookup_save", "$1", [JSON.stringify([bill(code, amount, { status })])]);
+  const known = () => call<{ code: string; bills: Row[] }[]>("bill_lookup_known", "$1", [[code, "PB00000000078"]]);
+  const row = async () => (await list()).find((b) => b.code === code)!;
+  assert.deepEqual(await known(), []);
+  assert.equal((await save(61000, "unpaid")).new, 1);
+  const first = await row();
+  assert.deepEqual([first.amount, first.pay_status, first.status_source], [61000, "unpaid", "lookup"]);
+  await call("bill_set_status", "$1, 'unpaid'", [[first.id]]);
+  assert.equal((await save(61000, "unpaid")).same, 1);
+  const again = await row();
+  assert.ok(String(again.status_at) > String(first.status_at), "confirmed later");
+  assert.equal((await save(61000, "paid")).changed, 1);
+  const [k] = await known();
+  assert.deepEqual(k.bills.map((b) => [b.amount, b.pay_status, b.voided]), [[61000, "paid", false]]);
 });

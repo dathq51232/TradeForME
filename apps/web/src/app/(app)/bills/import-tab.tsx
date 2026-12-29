@@ -73,7 +73,7 @@ export function ImportTab({ call, version, run, today, imports, go }: TabProps &
   };
 
   return (
-    <div className="grid gap-4">
+    <div className="grid grid-cols-1 gap-4">
       <Panel title="Chọn file Excel" action={<button type="button" onClick={() => saveTemplate().catch((e: Error) => setProblem(e.message))} className={small}>Tải file mẫu</button>}>
         <div className="flex flex-wrap items-end gap-4">
           <label className="grid gap-1 text-xs text-muted">File .xlsx

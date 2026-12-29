@@ -6,14 +6,15 @@ import { callDb, useLoad, type Call, type Overview } from "./data";
 import { CustomersTab } from "./customers-tab";
 import { ImportTab } from "./import-tab";
 import { InvoicesTab } from "./invoices-tab";
+import { LookupTab, lookupBills, type Lookup } from "./lookup-tab";
 import { OverviewTab } from "./overview-tab";
 
-const TABS = { overview: "Tổng quan", customers: "Khách hàng", bills: "Hóa đơn", import: "Nhập Excel" } as const;
+const TABS = { overview: "Tổng quan", lookup: "Tra mã", customers: "Khách hàng", bills: "Hóa đơn", import: "Nhập Excel" } as const;
 export type Tab = keyof typeof TABS;
 /** A month, or every month's bills not known to be paid. */
 export type View = BillPeriod | "open";
 
-export function BillsApp({ today, call = callDb }: { today: BillPeriod; call?: Call }) {
+export function BillsApp({ today, call = callDb, lookup = lookupBills }: { today: BillPeriod; call?: Call; lookup?: Lookup }) {
   const [tab, setTab] = useState<Tab>("overview");
   const [picked, setPicked] = useState<View | null>(null);
   const [version, setVersion] = useState(0);
@@ -42,7 +43,7 @@ export function BillsApp({ today, call = callDb }: { today: BillPeriod; call?: C
   return (
     <>
       <PageHeader title="Hóa đơn điện"
-        sub="Khách hàng, mã điện và hóa đơn từng tháng, nhập từ Excel. Trạng thái là của điện lực, theo file bạn nhập hoặc bạn tự đánh dấu; app chưa nối với hệ thống EVN." />
+        sub="Khách hàng, mã điện và hóa đơn từng tháng, nhập từ Excel hoặc tra theo mã. Trạng thái là của điện lực, theo file bạn nhập, kết quả tra mã hoặc bạn tự đánh dấu." />
       <div role="tablist" aria-label="Hóa đơn điện" className="mb-4 flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
         {(Object.keys(TABS) as Tab[]).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} onClick={() => go(t)}
@@ -54,6 +55,7 @@ export function BillsApp({ today, call = callDb }: { today: BillPeriod; call?: C
       {told && <div role={told.tone === "down" ? "alert" : "status"}><Notice tone={told.tone}>{told.text}</Notice></div>}
       {overview.error && <Notice tone="down">Không đọc được dữ liệu: {overview.error}</Notice>}
       {tab === "overview" && <OverviewTab {...shared} data={overview.data} today={today} go={go} />}
+      {tab === "lookup" && <LookupTab {...shared} lookup={lookup} />}
       {tab === "customers" && <CustomersTab {...shared} />}
       {tab === "bills" && <InvoicesTab {...shared} view={view} setView={setPicked} periods={overview.data?.periods ?? []} today={today} />}
       {tab === "import" && <ImportTab {...shared} today={today} imports={overview.data?.imports ?? []} go={go} />}
